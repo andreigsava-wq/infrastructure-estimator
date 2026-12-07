@@ -1,16 +1,19 @@
 /**
- * Infrastructure cost math: line items, contingency, soft costs, escalation, phasing, cash flow.
+ * Site and subdivision infrastructure cost math: line items, contingency, soft costs, escalation,
+ * phasing, cash flow, and cost per dwelling unit / acre / street foot.
  * Pure functions only: no DOM, no storage.
  * Every unit cost and percentage below is an EXAMPLE placeholder the user edits.
  * None of it is market data, a bid tab, or a quote.
  */
 
 export const CATEGORIES = [
-  { id: "road", label: "Road", color: "#8a3b1c" },
-  { id: "water", label: "Water main", color: "#3f7fa6" },
-  { id: "sewer", label: "Sewer", color: "#6b7f4a" },
+  { id: "road", label: "Streets", color: "#8a3b1c" },
+  { id: "water", label: "Water", color: "#3f7fa6" },
+  { id: "sewer", label: "Sanitary sewer", color: "#6b7f4a" },
+  { id: "storm", label: "Storm drain", color: "#4f8f8a" },
   { id: "sidewalk", label: "Sidewalk", color: "#c4a574" },
-  { id: "bridge", label: "Bridge", color: "#5d5a72" },
+  { id: "lights", label: "Street lights", color: "#d0a020" },
+  { id: "bridge", label: "Bridge / culvert", color: "#5d5a72" },
 ];
 export const CATEGORY_BY_ID = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
 export const UNITS = ["LF", "SY", "SF", "CY", "EA", "TON", "LS"];
@@ -30,6 +33,10 @@ export const EXAMPLE_UNIT_COSTS = {
   sewerMain: { description: "Sewer main, 8 in, installed", unit: "LF", unitCost: 190 },
   manhole: { description: "Sewer manhole", unit: "EA", unitCost: 8500 },
   lateral: { description: "Sewer lateral", unit: "EA", unitCost: 3200 },
+  stormPipe: { description: "Storm drain pipe, 18 in, installed", unit: "LF", unitCost: 140 },
+  inlet: { description: "Storm drain inlet / catch basin", unit: "EA", unitCost: 5500 },
+  stormManhole: { description: "Storm drain manhole", unit: "EA", unitCost: 7500 },
+  streetLight: { description: "Street light (pole, fixture, conduit)", unit: "EA", unitCost: 6500 },
   sidewalk: { description: "Concrete sidewalk", unit: "SF", unitCost: 14 },
   ramp: { description: "ADA curb ramp", unit: "EA", unitCost: 3500 },
   deck: { description: "Bridge deck and superstructure", unit: "SF", unitCost: 320 },
@@ -54,9 +61,9 @@ export function defaultSoftCosts() {
 
 export function defaultPhases() {
   return [
-    { id: "phase-1", name: "Phase 1: Utilities", startMonth: 0, durationMonths: 6 },
-    { id: "phase-2", name: "Phase 2: Roadway and bridge", startMonth: 6, durationMonths: 9 },
-    { id: "phase-3", name: "Phase 3: Sidewalks and finish", startMonth: 15, durationMonths: 4 },
+    { id: "phase-1", name: "Phase 1: Wet utilities", startMonth: 0, durationMonths: 6 },
+    { id: "phase-2", name: "Phase 2: Streets", startMonth: 6, durationMonths: 6 },
+    { id: "phase-3", name: "Phase 3: Sidewalks, lights, finish", startMonth: 12, durationMonths: 4 },
   ];
 }
 
@@ -79,21 +86,25 @@ export function makeItem(partial = {}) {
 }
 
 /**
- * Parametric quantity takeoff for a corridor. Returns line items using the EXAMPLE unit costs.
- * All spacing and width inputs are plain numbers the user can change.
+ * Parametric quantity takeoff for a street with its utilities. Returns line items using the EXAMPLE unit costs.
+ * Every spacing and width is a plain input the user can change.
  */
 export function generateItems(p) {
-  const n = (v, d = 0) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
+  const n = (v, d = 0) => (v !== null && v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
   const corridor = n(p.corridorLF);
   const roadWidth = n(p.roadWidthFt);
   const swWidth = n(p.sidewalkWidthFt);
   const sides = p.sidewalkBothSides === false ? 1 : 2;
   const waterLF = n(p.waterMainLF, corridor);
   const sewerLF = n(p.sewerMainLF, corridor);
+  const stormLF = n(p.stormMainLF, corridor);
   const hydrantSpacing = Math.max(1, n(p.hydrantSpacingFt, 500));
   const valveSpacing = Math.max(1, n(p.valveSpacingFt, 600));
   const manholeSpacing = Math.max(1, n(p.manholeSpacingFt, 400));
   const serviceSpacing = Math.max(1, n(p.serviceSpacingFt, 100));
+  const inletSpacing = Math.max(1, n(p.inletSpacingFt, 300));
+  const lightSpacing = Math.max(1, n(p.lightSpacingFt, 150));
+  const lots = Math.trunc(n(p.lotsServed));
   const intersections = Math.trunc(n(p.intersections));
   const bridgeL = n(p.bridgeLengthFt);
   const bridgeW = n(p.bridgeWidthFt);
@@ -102,14 +113,21 @@ export function generateItems(p) {
   const add = (category, key, quantity, phase) => {
     if (quantity > 0) items.push(makeItem({ category, ...ec[key], quantity, phase }));
   };
-  const sy = (corridor * roadWidth) / 9;
+  // one service / lateral per lot if a lot count is given, otherwise one per spacing on each side
+  const services = (lf) => (lf > 0 ? (lots > 0 ? lots : Math.ceil(lf / serviceSpacing) * 2) : 0);
+  // manholes at each spacing plus one at the end of the run
+  const manholes = (lf) => (lf > 0 ? Math.ceil(lf / manholeSpacing) + 1 : 0);
+  const sy = (corridor * roadWidth) / 9; // 9 sq ft per square yard
   add("water", "waterMain", waterLF, 1);
   add("water", "valve", Math.ceil(waterLF / valveSpacing), 1);
   add("water", "hydrant", Math.ceil(waterLF / hydrantSpacing), 1);
-  add("water", "waterService", Math.ceil(waterLF / serviceSpacing) * 2, 1);
+  add("water", "waterService", services(waterLF), 1);
   add("sewer", "sewerMain", sewerLF, 1);
-  add("sewer", "manhole", sewerLF > 0 ? Math.ceil(sewerLF / manholeSpacing) + 1 : 0, 1);
-  add("sewer", "lateral", Math.ceil(sewerLF / serviceSpacing) * 2, 1);
+  add("sewer", "manhole", manholes(sewerLF), 1);
+  add("sewer", "lateral", services(sewerLF), 1);
+  add("storm", "stormPipe", stormLF, 1);
+  add("storm", "stormManhole", manholes(stormLF), 1);
+  add("storm", "inlet", stormLF > 0 ? Math.ceil(stormLF / inletSpacing) * 2 : 0, 1);
   add("road", "base", Math.round(sy), 2);
   add("road", "pavement", Math.round(sy), 2);
   add("road", "curb", corridor * 2, 2);
@@ -122,6 +140,7 @@ export function generateItems(p) {
   }
   add("sidewalk", "sidewalk", corridor * swWidth * sides, 3);
   add("sidewalk", "ramp", intersections * 4, 3);
+  add("lights", "streetLight", corridor > 0 ? Math.ceil(corridor / lightSpacing) : 0, 3);
   return items;
 }
 
@@ -134,23 +153,30 @@ export function defaultParams() {
     intersections: 2,
     waterMainLF: 2000,
     sewerMainLF: 2000,
+    stormMainLF: 2000,
     hydrantSpacingFt: 500,
     valveSpacingFt: 600,
     manholeSpacingFt: 400,
     serviceSpacingFt: 100,
-    bridgeLengthFt: 120,
-    bridgeWidthFt: 40,
+    lotsServed: 0,
+    inletSpacingFt: 300,
+    lightSpacingFt: 150,
+    bridgeLengthFt: 0,
+    bridgeWidthFt: 0,
+    dwellingUnits: 150,
+    siteAcres: 30,
   };
 }
 
 export function defaultProject() {
   const params = defaultParams();
   return {
-    version: 1,
-    name: "Example corridor project",
+    version: 2,
+    name: "Example subdivision streets and utilities",
     contingencyPercent: DEFAULT_CONTINGENCY,
     escalationPercent: DEFAULT_ESCALATION,
     softCosts: defaultSoftCosts(),
+    site: null,
     phases: defaultPhases(),
     params,
     items: generateItems(params),
@@ -234,6 +260,57 @@ export function cashFlow(project, estimate = computeEstimate(project)) {
   });
 }
 
+/** Cost per dwelling unit, per site acre, and per foot of street. null when the divisor is 0 or blank. */
+export function developmentMetrics(project, estimate = computeEstimate(project)) {
+  const p = project.params || {};
+  const per = (den) => (Number(den) > 0 ? estimate.total / Number(den) : null);
+  return {
+    perUnit: per(p.dwellingUnits),
+    perAcre: per(p.siteAcres),
+    perStreetLF: per(p.corridorLF),
+    directPerStreetLF: Number(p.corridorLF) > 0 ? estimate.direct / Number(p.corridorLF) : null,
+  };
+}
+
+export const SITE_SUMMARY_SCHEMA = "urban-dev/site-summary";
+export const SITE_SUMMARY_VERSION = 1;
+
+/** Read a City Planner site summary (schema "urban-dev/site-summary", see SCHEMA.md). Throws if it is something else. */
+export function parseSiteSummary(input) {
+  const raw = typeof input === "string" ? JSON.parse(input) : input;
+  if (!raw || raw.schema !== SITE_SUMMARY_SCHEMA) throw new Error("This is not a City Planner site summary (urban-dev/site-summary).");
+  if (!Number.isInteger(raw.version) || raw.version < 1) throw new Error("The site summary has no valid version.");
+  if (raw.version > SITE_SUMMARY_VERSION) throw new Error(`This site summary is version ${raw.version}; this app reads version ${SITE_SUMMARY_VERSION}. Update the app.`);
+  const num = (v) => (v !== null && v !== "" && typeof v !== "boolean" && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0);
+  const types = Array.isArray(raw.buildingTypes) ? raw.buildingTypes.slice(0, 20) : [];
+  return {
+    streetLengthFt: Math.round(num(raw.streetLengthFt)),
+    intersections: Math.trunc(num(raw.intersections)),
+    dwellingUnits: Math.round(num(raw.dwellingUnits)),
+    grossAcres: num(raw.grossAcres),
+    jobs: Math.round(num(raw.jobs)),
+    parkAcres: num(raw.parkAcres),
+    buildingTypes: types
+      .filter((b) => b && typeof b === "object")
+      .map((b) => ({ name: String(b.name ?? "Building").slice(0, 60), count: num(b.count), units: num(b.units), estimatedCost: num(b.estimatedCost) })),
+  };
+}
+
+/** Use a City Planner site summary as the corridor parameters (street length, utility runs, units, acres). */
+export function applySiteSummary(params, summary) {
+  const next = { ...params };
+  if (summary.streetLengthFt > 0) {
+    next.corridorLF = summary.streetLengthFt;
+    next.waterMainLF = summary.streetLengthFt;
+    next.sewerMainLF = summary.streetLengthFt;
+    next.stormMainLF = summary.streetLengthFt;
+  }
+  next.intersections = summary.intersections;
+  next.dwellingUnits = summary.dwellingUnits;
+  next.siteAcres = Math.round(summary.grossAcres * 100) / 100;
+  return next;
+}
+
 const clamp = (v, lo, hi, fb) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb;
@@ -266,11 +343,11 @@ export function parseProject(input) {
   if (raw.params && typeof raw.params === "object") {
     for (const k of Object.keys(params)) {
       if (k === "sidewalkBothSides") params[k] = raw.params[k] !== false;
-      else params[k] = clamp(raw.params[k], 0, 1e7, params[k]);
+      else if (raw.params[k] !== null && raw.params[k] !== "" && typeof raw.params[k] !== "boolean") params[k] = clamp(raw.params[k], 0, 1e7, params[k]);
     }
   }
   return {
-    version: 1,
+    version: 2,
     name: String(raw.name ?? base.name).slice(0, 80),
     contingencyPercent: clamp(raw.contingencyPercent, 0, 200, DEFAULT_CONTINGENCY),
     escalationPercent: clamp(raw.escalationPercent, 0, 50, DEFAULT_ESCALATION),
@@ -278,6 +355,40 @@ export function parseProject(input) {
     phases,
     params,
     items,
+    site: parseSavedSite(raw.site),
+  };
+}
+
+/** The imported site summary saved inside a project (or null). Bad data is dropped, not fatal. */
+function parseSavedSite(site) {
+  if (!site || typeof site !== "object") return null;
+  try {
+    const s = parseSiteSummary({ ...site, schema: SITE_SUMMARY_SCHEMA, version: SITE_SUMMARY_VERSION });
+    s.name = typeof site.name === "string" ? site.name.slice(0, 80) : "City Planner site";
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Per-home comparison of horizontal (this estimate) and vertical (imported building types) cost, both EXAMPLE numbers.
+ * Only the building types carry a building cost, so the comparison is per dwelling unit, not for the whole site.
+ */
+export function siteCostContext(project, estimate = computeEstimate(project)) {
+  const site = project.site;
+  if (!site || !site.buildingTypes.length) return null;
+  const buildingCost = site.buildingTypes.reduce((t, b) => t + b.estimatedCost, 0);
+  const buildingUnits = site.buildingTypes.reduce((t, b) => t + b.units, 0);
+  const du = Number(project.params.dwellingUnits);
+  const infraPerUnit = du > 0 ? estimate.total / du : null;
+  const buildingPerUnit = buildingUnits > 0 ? buildingCost / buildingUnits : null;
+  return {
+    buildingCost,
+    buildingUnits,
+    buildingPerUnit,
+    infraPerUnit,
+    infraShareOfHome: infraPerUnit !== null && buildingPerUnit !== null && infraPerUnit + buildingPerUnit > 0 ? infraPerUnit / (infraPerUnit + buildingPerUnit) : null,
   };
 }
 
@@ -287,7 +398,8 @@ export function serializeProject(project) {
 
 /** Stop spreadsheet apps from running a cell that starts with = + - or @. */
 export function csvCell(v) {
-  let s = String(v);
+  if (typeof v === "number") return Number.isFinite(v) ? String(v) : ""; // numbers (even negative) are safe
+  let s = String(v ?? "");
   if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
@@ -315,6 +427,10 @@ export function estimateToCsv(project) {
   rows.push(["Subtotal in today's dollars", "", "", "", "", r2(e.subtotal)]);
   rows.push([`Escalation (${project.escalationPercent}% per year to phase midpoints)`, "", "", "", "", r2(e.escalation)]);
   rows.push(["TOTAL PROJECT COST", "", "", "", "", r2(e.total)]);
+  const dm = developmentMetrics(project, e);
+  if (dm.perUnit !== null) rows.push([`Cost per dwelling unit (${project.params.dwellingUnits} DU)`, "", "", "", "", r2(dm.perUnit)]);
+  if (dm.perAcre !== null) rows.push([`Cost per site acre (${project.params.siteAcres} ac)`, "", "", "", "", r2(dm.perAcre)]);
+  if (dm.perStreetLF !== null) rows.push([`Cost per foot of street (${project.params.corridorLF} LF)`, "", "", "", "", r2(dm.perStreetLF)]);
   rows.push([]);
   rows.push(["PHASES"]);
   rows.push(["Phase", "Start month", "Months", "Direct", "Contingency", "Soft costs", "Escalation", "Phase total"]);
@@ -332,10 +448,12 @@ export function formatMoney(n) {
 }
 export function formatCompact(n) {
   const a = Math.abs(n);
-  if (a >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
-  if (a >= 1e6) return `$${(n / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M`;
-  if (a >= 1e3) return `$${Math.round(n / 1e3)}K`;
-  return `$${Math.round(n)}`;
+  const sign = n < 0 ? "-" : "";
+  // pick the unit after rounding, so 999,999 reads $1.0M rather than $1000K
+  if (a >= 999.5e6) return `${sign}$${(a / 1e9).toFixed(1)}B`;
+  if (a >= 999.5e3) return `${sign}$${(a / 1e6).toFixed(a >= 9.95e6 ? 0 : 1)}M`;
+  if (a >= 999.5) return `${sign}$${Math.round(a / 1e3)}K`;
+  return `${sign}$${Math.round(a)}`;
 }
 export function formatNumber(n, digits = 0) {
   if (!Number.isFinite(n)) return "0";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {
   CATEGORIES, EXAMPLE_UNIT_COSTS, makeItem, generateItems, defaultParams, defaultProject, lineTotal,
   escalationFactor, computeEstimate, cashFlow, parseProject, serializeProject, csvCell, estimateToCsv,
-  formatMoney, formatCompact, phaseIndex,
+  formatMoney, formatCompact, phaseIndex, developmentMetrics, parseSiteSummary, applySiteSummary, siteCostContext,
 } from "./cost.js";
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -120,11 +120,11 @@ for (const item of g) assert.ok(CATEGORIES.some((c) => c.id === item.category));
 const dp = defaultProject();
 const de = computeEstimate(dp);
 assert.ok(de.total > de.subtotal && de.subtotal > de.direct && de.direct > 0);
-close(de.byCategory.road + de.byCategory.water + de.byCategory.sewer + de.byCategory.sidewalk + de.byCategory.bridge, de.direct);
+close(Object.values(de.byCategory).reduce((n, v) => n + v, 0), de.direct);
 close(de.phases.reduce((n, p) => n + p.direct, 0), de.direct);
 const dflow = cashFlow(dp, de);
 close(dflow[dflow.length - 1].cumulative, de.total, 1e-4);
-assert.equal(dflow.length, 19);
+assert.equal(dflow.length, 16);
 
 // save / load round trip and hostile input
 const back = parseProject(serializeProject(dp));
@@ -159,11 +159,13 @@ assert.equal(csvCell("@cmd"), "'@cmd");
 assert.equal(csvCell("a,b"), '"a,b"');
 assert.equal(csvCell('x"y'), '"x""y"');
 assert.equal(csvCell(5), "5");
+assert.equal(csvCell(-3), "-3"); // was exported as '-3
+assert.equal(csvCell(undefined), "");
 const csv = estimateToCsv(tiny());
 const lines = csv.trim().split("\n");
 assert.equal(lines[0], "Infrastructure Estimator export");
 assert.ok(csv.includes("EXAMPLE"));
-assert.ok(csv.includes("Road,Paving,100,SY,50,5000,One"));
+assert.ok(csv.includes("Streets,Paving,100,SY,50,5000,One"));
 assert.ok(csv.includes("TOTAL PROJECT COST,,,,,12500"));
 assert.ok(csv.includes("\n1,2187.5,2187.5\n"));
 const evil = tiny();
@@ -178,5 +180,115 @@ assert.equal(formatCompact(2_400_000), "$2.4M");
 assert.equal(formatCompact(48_000_000), "$48M");
 assert.equal(formatCompact(12_300), "$12K");
 assert.equal(formatCompact(950), "$950");
+
+// ---- review additions ----
+
+// storm drain and street lights (new for site / subdivision work)
+const sub = generateItems({ ...defaultParams(), corridorLF: 1000, waterMainLF: 1000, sewerMainLF: 1000, stormMainLF: 1000, inletSpacingFt: 300, lightSpacingFt: 150, manholeSpacingFt: 400 });
+const qs = (desc) => sub.find((i) => i.description === desc)?.quantity;
+assert.equal(qs("Storm drain pipe, 18 in, installed"), 1000);
+assert.equal(qs("Storm drain manhole"), 4); // ceil(1000 / 400) + 1
+assert.equal(qs("Storm drain inlet / catch basin"), 8); // ceil(1000 / 300) * 2 sides
+assert.equal(qs("Street light (pole, fixture, conduit)"), 7); // ceil(1000 / 150)
+const lotsGen = generateItems({ ...defaultParams(), lotsServed: 42 });
+assert.equal(lotsGen.find((i) => i.description === "Water service connection").quantity, 42);
+assert.equal(lotsGen.find((i) => i.description === "Sewer lateral").quantity, 42);
+assert.equal(generateItems({ ...defaultParams(), stormMainLF: 0 }).some((i) => i.category === "storm"), false);
+// blank inputs fall back instead of turning into zero (Number("") is 0)
+assert.equal(generateItems({ ...defaultParams(), waterMainLF: "" }).find((i) => i.description === "Water main, 8 in, installed").quantity, 2000);
+
+// development metrics
+const dm = developmentMetrics(tiny());
+assert.equal(dm.perUnit, 12500 / 150);
+assert.equal(dm.perAcre, 12500 / 30);
+assert.equal(dm.perStreetLF, 12500 / 2000);
+assert.equal(dm.directPerStreetLF, 10000 / 2000);
+const noUnits = tiny();
+noUnits.params = { ...noUnits.params, dwellingUnits: 0, siteAcres: "", corridorLF: -1 };
+const dz = developmentMetrics(noUnits);
+assert.equal(dz.perUnit, null);
+assert.equal(dz.perAcre, null);
+assert.equal(dz.perStreetLF, null);
+assert.ok(estimateToCsv(tiny()).includes("Cost per dwelling unit (150 DU)"));
+assert.ok(!estimateToCsv(noUnits).includes("Cost per dwelling unit"));
+
+// site summary import (schema urban-dev/site-summary v1)
+const siteSum = {
+  schema: "urban-dev/site-summary", version: 1, streetLengthFt: 16000, intersections: 4, dwellingUnits: 3406,
+  grossAcres: 304.87, jobs: 3559, parkAcres: 21.12, buildingTypes: [{ name: "Fourplex", count: 10.5, units: 42, estimatedCost: 5000000 }],
+};
+const parsed = parseSiteSummary(JSON.stringify(siteSum));
+assert.equal(parsed.streetLengthFt, 16000);
+assert.equal(parsed.buildingTypes[0].name, "Fourplex");
+const applied = applySiteSummary(defaultParams(), parsed);
+assert.equal(applied.corridorLF, 16000);
+assert.equal(applied.waterMainLF, 16000);
+assert.equal(applied.sewerMainLF, 16000);
+assert.equal(applied.stormMainLF, 16000);
+assert.equal(applied.intersections, 4);
+assert.equal(applied.dwellingUnits, 3406);
+assert.equal(applied.siteAcres, 304.87);
+assert.equal(applied.roadWidthFt, defaultParams().roadWidthFt);
+// imported params drive generated items and per-unit cost
+const fromSite = { ...defaultProject(), params: applied };
+fromSite.items = generateItems(applied);
+assert.equal(fromSite.items.find((i) => i.description === "Curb and gutter").quantity, 32000);
+const fm = developmentMetrics(fromSite);
+close(fm.perUnit, computeEstimate(fromSite).total / 3406);
+assert.throws(() => parseSiteSummary({ schema: "something-else", version: 1 }));
+assert.throws(() => parseSiteSummary(defaultProject()));
+assert.throws(() => parseSiteSummary({ schema: "urban-dev/site-summary" })); // no version
+assert.throws(() => parseSiteSummary({ schema: "urban-dev/site-summary", version: 2 })); // newer than supported
+const junk = parseSiteSummary({ schema: "urban-dev/site-summary", version: 1, streetLengthFt: -5, intersections: "x", dwellingUnits: null, buildingTypes: [null, 3, { name: 7 }] });
+assert.equal(junk.streetLengthFt, 0);
+assert.equal(junk.intersections, 0);
+assert.equal(junk.dwellingUnits, 0);
+assert.equal(junk.buildingTypes.length, 1);
+assert.equal(junk.buildingTypes[0].name, "7");
+assert.equal(applySiteSummary(defaultParams(), { ...junk, streetLengthFt: 0 }).corridorLF, 2000); // no streets: keep yours
+
+// old saved projects (no storm / lights / unit fields) load with the new defaults
+const old = parseProject({ version: 1, items: [], params: { corridorLF: 900, bridgeLengthFt: 120 } });
+assert.equal(old.params.corridorLF, 900);
+assert.equal(old.params.stormMainLF, defaultParams().stormMainLF);
+assert.equal(old.params.dwellingUnits, 150);
+const np = parseProject({ items: [], params: { corridorLF: null, roadWidthFt: "", siteAcres: true } });
+assert.equal(np.params.corridorLF, 2000);
+assert.equal(np.params.roadWidthFt, 36);
+assert.equal(np.params.siteAcres, 30);
+
+// compact money labels pick the unit after rounding (was "$1000K")
+assert.equal(formatCompact(999_999), "$1.0M");
+assert.equal(formatCompact(999_400), "$999K");
+assert.equal(formatCompact(9_990_000), "$10M");
+assert.equal(formatCompact(999), "$999");
+assert.equal(formatCompact(999.6), "$1K");
+assert.equal(formatCompact(0), "$0");
+
+// ---- imported site survives save / load, and horizontal vs vertical cost ----
+{
+  const proj = defaultProject();
+  proj.site = { ...parseSiteSummary({
+    schema: "urban-dev/site-summary", version: 1, grossAcres: 20, streetLengthFt: 3000, intersections: 2, dwellingUnits: 200,
+    buildingTypes: [{ name: "Sample duplex", count: 100, units: 200, estimatedCost: 17160000 }],
+  }), name: "Test site" };
+  proj.params = applySiteSummary(proj.params, proj.site);
+  const back = parseProject(serializeProject(proj));
+  assert.equal(back.site.name, "Test site");
+  assert.equal(back.site.buildingTypes[0].estimatedCost, 17160000);
+  assert.equal(back.params.dwellingUnits, 200);
+  const est = computeEstimate(back);
+  const ctx = siteCostContext(back, est);
+  assert.equal(ctx.buildingCost, 17160000);
+  assert.equal(ctx.buildingPerUnit, 17160000 / 200);
+  assert.ok(Math.abs(ctx.infraPerUnit - est.total / 200) < 1e-9);
+  assert.ok(Math.abs(ctx.infraShareOfHome - (est.total / 200) / (est.total / 200 + 85800)) < 1e-12);
+  back.params.dwellingUnits = 0;
+  assert.equal(siteCostContext(back).infraShareOfHome, null);
+  assert.equal(siteCostContext(defaultProject()), null);
+  // a corrupted saved site is dropped instead of breaking the project
+  assert.equal(parseProject({ ...JSON.parse(serializeProject(proj)), site: "junk" }).site, null);
+  assert.equal(parseProject({ ...JSON.parse(serializeProject(proj)), site: { buildingTypes: "x", dwellingUnits: -5 } }).site.dwellingUnits, 0);
+}
 
 console.log("All cost tests passed.");

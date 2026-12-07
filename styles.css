@@ -318,3 +318,32 @@ a:hover { color: var(--accent-deep); }
   body { background: #fff; }
   .actions, .param-actions, .add, .icon-btn { display: none !important; }
 }
+
+/* Urban development toolkit links (shared by all three apps) */
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: -8px 0 18px; font-size: 0.9rem; }
+.flow-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-faint); margin-right: 4px; }
+.flow a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--card); color: var(--ink-soft); font-weight: 650; text-decoration: none; }
+.flow a:hover { background: var(--paper-deep); color: var(--ink); }
+.flow a[aria-current="page"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-deep); }
+.flow a .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--paper); font-size: 0.72rem; }
+.flow .arrow { color: var(--ink-faint); }
+.btn-flow { width: 100%; margin-top: 14px; }
+.results .btn-flow { background: var(--accent); color: #fff; }
+.results .btn-flow:hover { background: var(--accent-deep); }
+.import-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 14px; }
+.import-row .hint { margin: 0; }
+.dev-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 14px; }
+.dev-metrics > div { display: flex; flex-direction: column; gap: 2px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-width: 0; }
+.dev-metrics .k { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-faint); }
+.dev-metrics .v { font-size: 1.05rem; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dev-metrics .v small { font-size: 0.75rem; font-weight: 600; color: var(--ink-soft); margin-left: 1px; }
+.dev-metrics .sub { font-size: 0.75rem; color: var(--ink-soft); }
+.dev-metrics .na { color: var(--ink-faint); }
+#site-box .hint { margin-top: 6px; }
+.site-status:empty { display: none; }
+.site-status { margin: -6px 0 14px; color: var(--ink); }
+.results .dev-metrics > div { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.16); color: inherit; }
+.results .dev-metrics .k, .results .dev-metrics .sub, .results .dev-metrics .v small, .results .dev-metrics .na { color: rgba(255, 255, 255, 0.66); }
+@media (max-width: 420px) { .dev-metrics { grid-template-columns: 1fr; } }
+.mobile-total strong .per-du { display: block; font-size: 0.78rem; font-weight: 600; text-align: right; opacity: 0.8; }
+@media (max-width: 520px) { .flow { gap: 6px; } .flow-label { width: 100%; } .flow a { padding: 0 10px; } }

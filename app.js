@@ -1,7 +1,7 @@
 import {
   CATEGORIES, CATEGORY_BY_ID, MAX_ITEMS, MAX_MONTHS, MAX_PHASES, UNITS, cashFlow, computeEstimate, defaultProject,
   estimateToCsv, formatCompact, formatMoney, formatNumber, generateItems, lineTotal, makeItem, newId, parseProject,
-  serializeProject,
+  serializeProject, developmentMetrics, parseSiteSummary, applySiteSummary, siteCostContext,
 } from "./cost.js";
 
 const STORAGE_KEY = "infrastructure-estimator:v1";
@@ -30,20 +30,26 @@ function save() {
   }, 150);
 }
 
-// ---------- corridor parameters ----------
+// ---------- site quantities ----------
 const PARAM_FIELDS = [
-  ["corridorLF", "Corridor length", "ft", 10],
-  ["roadWidthFt", "Road width", "ft", 1],
+  ["corridorLF", "Street length", "ft", 10],
+  ["roadWidthFt", "Pavement width", "ft", 1],
   ["sidewalkWidthFt", "Sidewalk width", "ft", 0.5],
   ["intersections", "Intersections", "", 1],
   ["waterMainLF", "Water main length", "ft", 10],
-  ["sewerMainLF", "Sewer main length", "ft", 10],
+  ["sewerMainLF", "Sanitary sewer length", "ft", 10],
+  ["stormMainLF", "Storm drain length", "ft", 10],
   ["hydrantSpacingFt", "Hydrant spacing", "ft", 10],
   ["valveSpacingFt", "Valve spacing", "ft", 10],
   ["manholeSpacingFt", "Manhole spacing", "ft", 10],
+  ["inletSpacingFt", "Storm inlet spacing", "ft", 10],
+  ["lightSpacingFt", "Street light spacing", "ft", 10],
+  ["lotsServed", "Lots served (0 = by spacing)", "", 1],
   ["serviceSpacingFt", "Service spacing", "ft", 10],
-  ["bridgeLengthFt", "Bridge length", "ft", 5],
-  ["bridgeWidthFt", "Bridge width", "ft", 1],
+  ["dwellingUnits", "Dwelling units", "DU", 1],
+  ["siteAcres", "Site area", "ac", 0.1],
+  ["bridgeLengthFt", "Bridge / culvert length", "ft", 5],
+  ["bridgeWidthFt", "Bridge / culvert width", "ft", 1],
 ];
 
 function buildParams() {
@@ -68,9 +74,10 @@ function buildParams() {
       if (!ok) return;
       const old = project.params[key];
       project.params[key] = n;
-      // water and sewer lengths follow the corridor until you change them on their own
+      recalc(); // cost per DU / acre / foot use these
+      // water, sewer and storm lengths follow the street length until you change them on their own
       if (key === "corridorLF") {
-        for (const k of ["waterMainLF", "sewerMainLF"]) {
+        for (const k of ["waterMainLF", "sewerMainLF", "stormMainLF"]) {
           if (project.params[k] === old) {
             project.params[k] = n;
             $(`#p-${k}`).value = n;
@@ -89,7 +96,7 @@ function syncParams() {
 function applyGenerated(replace) {
   const generated = generateItems(project.params).map((i) => ({ ...i, phase: Math.min(i.phase, project.phases.length) }));
   if (!generated.length) {
-    flash("Nothing to generate. Enter a corridor length and widths first.");
+    flash("Nothing to generate. Enter a street length and widths first.");
     return;
   }
   if (replace && project.items.length && !confirm("Replace all current line items with generated ones?")) return;
@@ -104,6 +111,29 @@ function applyGenerated(replace) {
   flash(`${replace ? "Generated" : "Added"} ${generated.length} line items using the example unit costs.`);
 }
 $("#generate").addEventListener("click", () => applyGenerated(true));
+$("#import-site").addEventListener("click", () => $("#site-file").click());
+$("#site-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    if (file.size > 500_000) throw new Error("That file is too large to be a site summary.");
+    const site = parseSiteSummary(await file.text());
+    if (!(site.streetLengthFt > 0)) throw new Error("The site summary has no streets. Paint street squares in the City Planner first.");
+    if (project.items.length && !confirm("Replace the street and utility quantities and line items with ones from this site?")) return;
+    site.name = file.name.replace(/\.json$/i, "");
+    project.site = site;
+    project.params = applySiteSummary(project.params, site);
+    syncParams();
+    project.items = generateItems(project.params).map((i) => ({ ...i, phase: Math.min(i.phase, project.phases.length) }));
+    renderItems();
+    recalc();
+    const types = site.buildingTypes.length ? ` Building types: ${site.buildingTypes.map((b) => b.name).join(", ")}.` : "";
+    $("#site-status").textContent = `Imported ${formatNumber(site.streetLengthFt)} ft of street, ${formatNumber(site.dwellingUnits)} DU on ${formatNumber(site.grossAcres, 1)} ac and generated ${project.items.length} line items.${types}`;
+  } catch (err) {
+    $("#site-status").textContent = `Could not import: ${err.message}`;
+  }
+});
 $("#append").addEventListener("click", () => applyGenerated(false));
 
 let flashTimer = 0;
@@ -124,7 +154,7 @@ function phaseOptions(selected) {
 function renderItems() {
   const el = $("#items");
   if (!project.items.length) {
-    el.innerHTML = '<p class="hint" style="margin:0">No line items yet. Generate them from the corridor parameters, or add one by hand.</p>';
+    el.innerHTML = '<p class="hint" style="margin:0">No line items yet. Generate them from the site quantities, or add one by hand.</p>';
     return;
   }
   el.innerHTML = project.items
@@ -322,7 +352,14 @@ function recalc() {
 
 function renderResults(e) {
   $("#hero-total").textContent = formatMoney(e.total);
-  $("#mobile-total-value").textContent = formatMoney(e.total);
+  const m = developmentMetrics(project, e);
+  $("#mobile-total-value").innerHTML = formatMoney(e.total) + (m.perUnit !== null ? `<small class="per-du">${formatMoney(m.perUnit)} per DU</small>` : "");
+  const metric = (v, unit) => (v === null ? `<span class="na">n/a</span>` : `${formatMoney(v)}<small>${unit}</small>`);
+  $("#dev-metrics").innerHTML = `
+    <div><span class="k">Per dwelling unit</span><span class="v">${metric(m.perUnit, "/DU")}</span><span class="sub">${formatNumber(project.params.dwellingUnits)} DU</span></div>
+    <div><span class="k">Per gross acre</span><span class="v">${metric(m.perAcre, "/ac")}</span><span class="sub">${formatNumber(project.params.siteAcres, 1)} ac</span></div>
+    <div><span class="k">Per foot of street</span><span class="v">${metric(m.perStreetLF, "/ft")}</span><span class="sub">${formatNumber(project.params.corridorLF)} ft</span></div>`;
+  renderSite(e);
   $("#hero-sub").textContent = `${formatMoney(e.subtotal)} before escalation`;
   const rows = [
     ["Direct construction", formatMoney(e.direct)],
@@ -346,6 +383,29 @@ function renderResults(e) {
       (p) => `<div class="phase-line"><span>${esc(p.name)}</span><span class="amt">${formatMoney(p.escalated)}</span><span class="sub">Months ${p.startMonth + 1} to ${p.startMonth + p.durationMonths} · ×${p.factor.toFixed(3)} escalation</span></div>`,
     )
     .join("");
+}
+function renderSite(e) {
+  const site = project.site;
+  const box = $("#site-box");
+  if (!site) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const ctx = siteCostContext(project, e);
+  const types = site.buildingTypes
+    .map((b) => `<li><span class="k">${esc(b.name)}</span><span class="v">${formatNumber(b.count, 1)} bldgs · ${formatNumber(b.units)} DU · ${formatMoney(b.estimatedCost)}</span></li>`)
+    .join("");
+  box.innerHTML = `
+    <h3 class="mini-title">Site from City Planner</h3>
+    <ul class="stats">
+      <li><span class="k">${esc(site.name)}</span><span class="v">${formatNumber(site.grossAcres, 1)} ac · ${formatNumber(site.dwellingUnits)} DU · ${formatNumber(site.jobs)} jobs · ${formatNumber(site.parkAcres, 1)} ac parks</span></li>
+      ${types}
+      ${ctx ? `<li><span class="k">Building cost per DU (imported types)</span><span class="v">${ctx.buildingPerUnit === null ? "n/a" : formatMoney(ctx.buildingPerUnit)}</span></li>
+      <li><span class="k">Infrastructure per DU (whole site)</span><span class="v">${ctx.infraPerUnit === null ? "n/a" : formatMoney(ctx.infraPerUnit)}</span></li>
+      <li><span class="k">Infrastructure share of one home</span><span class="v">${ctx.infraShareOfHome === null ? "n/a" : `${(ctx.infraShareOfHome * 100).toFixed(1)}%`}</span></li>` : ""}
+    </ul>
+    <p class="hint">Building costs come from the Home Design Planner's EXAMPLE rates and cover only the imported building types. The share compares one such home's building cost with the site's infrastructure cost per DU. Land, fees and financing are not included. Editing the quantities above does not change this site record.</p>`;
 }
 const trim = (n) => String(Math.round(n * 100) / 100);
 
@@ -462,4 +522,3 @@ $("#reset").addEventListener("click", () => {
 // ---------- start ----------
 buildParams();
 syncAll();
-window.__project = () => project;
