@@ -85,11 +85,10 @@ export function makeItem(partial = {}) {
   };
 }
 
-/**
- * Parametric quantity takeoff for a street with its utilities. Returns line items using the EXAMPLE unit costs.
- * Every spacing and width is a plain input the user can change.
- */
-export function generateItems(p) {
+const numText = (v) => String(Math.round(v * 1000) / 1000);
+
+/** Read site quantities the same way generateItems always has: blanks fall back, negatives and junk become 0. */
+function readTakeoff(p) {
   const n = (v, d = 0) => (v !== null && v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
   const corridor = n(p.corridorLF);
   const roadWidth = n(p.roadWidthFt);
@@ -98,50 +97,140 @@ export function generateItems(p) {
   const waterLF = n(p.waterMainLF, corridor);
   const sewerLF = n(p.sewerMainLF, corridor);
   const stormLF = n(p.stormMainLF, corridor);
-  const hydrantSpacing = Math.max(1, n(p.hydrantSpacingFt, 500));
-  const valveSpacing = Math.max(1, n(p.valveSpacingFt, 600));
-  const manholeSpacing = Math.max(1, n(p.manholeSpacingFt, 400));
-  const serviceSpacing = Math.max(1, n(p.serviceSpacingFt, 100));
-  const inletSpacing = Math.max(1, n(p.inletSpacingFt, 300));
-  const lightSpacing = Math.max(1, n(p.lightSpacingFt, 150));
-  const lots = Math.trunc(n(p.lotsServed));
-  const intersections = Math.trunc(n(p.intersections));
-  const bridgeL = n(p.bridgeLengthFt);
-  const bridgeW = n(p.bridgeWidthFt);
-  const ec = EXAMPLE_UNIT_COSTS;
-  const items = [];
-  const add = (category, key, quantity, phase) => {
-    if (quantity > 0) items.push(makeItem({ category, ...ec[key], quantity, phase }));
+  return {
+    corridor,
+    roadWidth,
+    swWidth,
+    sides,
+    waterLF,
+    sewerLF,
+    stormLF,
+    hydrantSpacing: Math.max(1, n(p.hydrantSpacingFt, 500)),
+    valveSpacing: Math.max(1, n(p.valveSpacingFt, 600)),
+    manholeSpacing: Math.max(1, n(p.manholeSpacingFt, 400)),
+    serviceSpacing: Math.max(1, n(p.serviceSpacingFt, 100)),
+    inletSpacing: Math.max(1, n(p.inletSpacingFt, 300)),
+    lightSpacing: Math.max(1, n(p.lightSpacingFt, 150)),
+    lots: Math.trunc(n(p.lotsServed)),
+    intersections: Math.trunc(n(p.intersections)),
+    bridgeL: n(p.bridgeLengthFt),
+    bridgeW: n(p.bridgeWidthFt),
+  };
+}
+
+/** EXAMPLE rate, with an optional override. A bad override falls back to the example. Descriptions stay editable labels, not a price book. */
+function resolveRate(key, rates) {
+  const base = EXAMPLE_UNIT_COSTS[key];
+  const over = rates && rates[key];
+  if (!over || typeof over !== "object") return base;
+  const description = typeof over.description === "string" && over.description.trim() ? over.description.slice(0, 100) : base.description;
+  const unit = typeof over.unit === "string" && over.unit.trim() ? over.unit.slice(0, 8) : base.unit;
+  const cost = Number(over.unitCost);
+  const unitCost = Number.isFinite(cost) && cost >= 0 ? cost : base.unitCost;
+  return { description, unit, unitCost };
+}
+
+/**
+ * Unit costs to reuse when generating again. A line whose description still matches an example
+ * item keeps the unit cost the user typed. Anything else stays the EXAMPLE placeholder.
+ */
+export function ratesFromItems(items) {
+  const rates = {};
+  for (const [key, rate] of Object.entries(EXAMPLE_UNIT_COSTS)) {
+    const match = (items || []).find((i) => i && i.description === rate.description && Number.isFinite(Number(i.unitCost)) && Number(i.unitCost) >= 0);
+    rates[key] = { description: rate.description, unit: rate.unit, unitCost: match ? Number(match.unitCost) : rate.unitCost };
+  }
+  return rates;
+}
+
+/** How many example rates the current line items have changed. */
+export function editedRateCount(rates) {
+  return Object.entries(rates || {}).filter(([key, rate]) => rate.unitCost !== EXAMPLE_UNIT_COSTS[key].unitCost).length;
+}
+
+/**
+ * Parametric quantity takeoff. Each row is one generated line plus the rule that produced it.
+ * `rates` overrides EXAMPLE unit costs (see ratesFromItems). Rows with a zero quantity are omitted.
+ */
+export function quantityTrace(p, rates) {
+  const t = readTakeoff(p);
+  const rows = [];
+  const add = (category, key, quantity, phase, formula) => {
+    if (!(quantity > 0)) return;
+    rows.push({ key, category, ...resolveRate(key, rates), quantity, phase, formula });
   };
   // one service / lateral per lot if a lot count is given, otherwise one per spacing on each side
-  const services = (lf) => (lf > 0 ? (lots > 0 ? lots : Math.ceil(lf / serviceSpacing) * 2) : 0);
+  const services = (lf) => (lf > 0 ? (t.lots > 0 ? t.lots : Math.ceil(lf / t.serviceSpacing) * 2) : 0);
+  const serviceFormula = (lf) => (t.lots > 0 ? `${t.lots} lots served` : `ceil(${numText(lf)} ft / ${numText(t.serviceSpacing)} ft) x 2 sides = ${services(lf)}`);
   // manholes at each spacing plus one at the end of the run
-  const manholes = (lf) => (lf > 0 ? Math.ceil(lf / manholeSpacing) + 1 : 0);
-  const sy = (corridor * roadWidth) / 9; // 9 sq ft per square yard
-  add("water", "waterMain", waterLF, 1);
-  add("water", "valve", Math.ceil(waterLF / valveSpacing), 1);
-  add("water", "hydrant", Math.ceil(waterLF / hydrantSpacing), 1);
-  add("water", "waterService", services(waterLF), 1);
-  add("sewer", "sewerMain", sewerLF, 1);
-  add("sewer", "manhole", manholes(sewerLF), 1);
-  add("sewer", "lateral", services(sewerLF), 1);
-  add("storm", "stormPipe", stormLF, 1);
-  add("storm", "stormManhole", manholes(stormLF), 1);
-  add("storm", "inlet", stormLF > 0 ? Math.ceil(stormLF / inletSpacing) * 2 : 0, 1);
-  add("road", "base", Math.round(sy), 2);
-  add("road", "pavement", Math.round(sy), 2);
-  add("road", "curb", corridor * 2, 2);
-  if (bridgeL > 0 && bridgeW > 0) {
-    add("bridge", "deck", bridgeL * bridgeW, 2);
-    add("bridge", "abutment", 2, 2);
-    add("bridge", "pier", Math.max(0, Math.ceil(bridgeL / 80) - 1), 2);
-    add("bridge", "approach", 2, 2);
-    add("bridge", "railing", bridgeL * 2, 2);
+  const manholes = (lf) => (lf > 0 ? Math.ceil(lf / t.manholeSpacing) + 1 : 0);
+  const manholeFormula = (lf) => `ceil(${numText(lf)} ft / ${numText(t.manholeSpacing)} ft) + 1 = ${manholes(lf)}`;
+  const syExact = (t.corridor * t.roadWidth) / 9; // 9 sq ft per square yard
+  const sy = Math.round(syExact);
+  const syFormula = syExact === sy
+    ? `${numText(t.corridor)} ft x ${numText(t.roadWidth)} ft / 9 = ${numText(sy)} SY`
+    : `${numText(t.corridor)} ft x ${numText(t.roadWidth)} ft / 9 = ${numText(syExact)} SY, rounded to ${sy}`;
+  const sideWord = t.sides === 1 ? "side" : "sides";
+  add("water", "waterMain", t.waterLF, 1, `${numText(t.waterLF)} ft of water main`);
+  add("water", "valve", t.waterLF > 0 ? Math.ceil(t.waterLF / t.valveSpacing) : 0, 1, `ceil(${numText(t.waterLF)} ft / ${numText(t.valveSpacing)} ft) = ${Math.ceil(t.waterLF / t.valveSpacing)}`);
+  add("water", "hydrant", t.waterLF > 0 ? Math.ceil(t.waterLF / t.hydrantSpacing) : 0, 1, `ceil(${numText(t.waterLF)} ft / ${numText(t.hydrantSpacing)} ft) = ${Math.ceil(t.waterLF / t.hydrantSpacing)}`);
+  add("water", "waterService", services(t.waterLF), 1, serviceFormula(t.waterLF));
+  add("sewer", "sewerMain", t.sewerLF, 1, `${numText(t.sewerLF)} ft of sanitary sewer`);
+  add("sewer", "manhole", manholes(t.sewerLF), 1, manholeFormula(t.sewerLF));
+  add("sewer", "lateral", services(t.sewerLF), 1, serviceFormula(t.sewerLF));
+  add("storm", "stormPipe", t.stormLF, 1, `${numText(t.stormLF)} ft of storm drain`);
+  add("storm", "stormManhole", manholes(t.stormLF), 1, manholeFormula(t.stormLF));
+  add("storm", "inlet", t.stormLF > 0 ? Math.ceil(t.stormLF / t.inletSpacing) * 2 : 0, 1, `ceil(${numText(t.stormLF)} ft / ${numText(t.inletSpacing)} ft) x 2 sides = ${Math.ceil(t.stormLF / t.inletSpacing) * 2}`);
+  add("road", "base", sy, 2, syFormula);
+  add("road", "pavement", sy, 2, syFormula);
+  add("road", "curb", t.corridor * 2, 2, `${numText(t.corridor)} ft x 2 sides = ${numText(t.corridor * 2)} LF`);
+  if (t.bridgeL > 0 && t.bridgeW > 0) {
+    const piers = Math.max(0, Math.ceil(t.bridgeL / 80) - 1);
+    add("bridge", "deck", t.bridgeL * t.bridgeW, 2, `${numText(t.bridgeL)} ft x ${numText(t.bridgeW)} ft = ${numText(t.bridgeL * t.bridgeW)} SF`);
+    add("bridge", "abutment", 2, 2, "2 abutments");
+    add("bridge", "pier", piers, 2, `ceil(${numText(t.bridgeL)} ft / 80 ft) - 1 = ${piers}`);
+    add("bridge", "approach", 2, 2, "2 approach slabs");
+    add("bridge", "railing", t.bridgeL * 2, 2, `${numText(t.bridgeL)} ft x 2 sides = ${numText(t.bridgeL * 2)} LF`);
   }
-  add("sidewalk", "sidewalk", corridor * swWidth * sides, 3);
-  add("sidewalk", "ramp", intersections * 4, 3);
-  add("lights", "streetLight", corridor > 0 ? Math.ceil(corridor / lightSpacing) : 0, 3);
-  return items;
+  add("sidewalk", "sidewalk", t.corridor * t.swWidth * t.sides, 3, `${numText(t.corridor)} ft x ${numText(t.swWidth)} ft x ${t.sides} ${sideWord} = ${numText(t.corridor * t.swWidth * t.sides)} SF`);
+  add("sidewalk", "ramp", t.intersections * 4, 3, `${t.intersections} ${t.intersections === 1 ? "intersection" : "intersections"} x 4 = ${t.intersections * 4}`);
+  add("lights", "streetLight", t.corridor > 0 ? Math.ceil(t.corridor / t.lightSpacing) : 0, 3, `ceil(${numText(t.corridor)} ft / ${numText(t.lightSpacing)} ft) = ${Math.ceil(t.corridor / t.lightSpacing)}`);
+  return rows;
+}
+
+/**
+ * Parametric quantity takeoff for a street with its utilities. Returns line items.
+ * Unit costs come from `rates` when passed, otherwise the EXAMPLE placeholders.
+ * Every spacing and width is a plain input the user can change.
+ */
+export function generateItems(p, rates) {
+  return quantityTrace(p, rates).map((row) => makeItem({
+    category: row.category,
+    description: row.description,
+    unit: row.unit,
+    unitCost: row.unitCost,
+    quantity: row.quantity,
+    phase: row.phase,
+  }));
+}
+
+/** True when the current line items are exactly what Generate would produce for these site quantities, using unit costs already on the items. */
+export function basisMatchesItems(project, rates = ratesFromItems(project?.items)) {
+  const basis = quantityTrace(project.params || {}, rates);
+  const items = project.items || [];
+  if (items.length !== basis.length) return false;
+  const seen = new Map();
+  for (const item of items) {
+    const key = `${item.category}\0${item.description}\0${item.unit}\0${item.quantity}\0${item.unitCost}`;
+    seen.set(key, (seen.get(key) || 0) + 1);
+  }
+  for (const row of basis) {
+    const key = `${row.category}\0${row.description}\0${row.unit}\0${row.quantity}\0${row.unitCost}`;
+    const left = seen.get(key) || 0;
+    if (!left) return false;
+    seen.set(key, left - 1);
+  }
+  return true;
 }
 
 export function defaultParams() {
@@ -439,6 +528,13 @@ export function estimateToCsv(project) {
   rows.push(["CASH FLOW"]);
   rows.push(["Month", "Spend", "Cumulative"]);
   for (const m of flow) rows.push([m.month, r2(m.amount), r2(m.cumulative)]);
+  rows.push([]);
+  rows.push(["QUANTITY BASIS"]);
+  rows.push(["Note", "Rules Generate line items would use for the current site quantities. Unit costs here are EXAMPLE placeholders, not market data. The line items above are the current schedule and can differ if you edited them."]);
+  rows.push(["Item", "Quantity", "Unit", "Example unit cost", "Formula"]);
+  for (const row of quantityTrace(project.params || {})) {
+    rows.push([row.description, row.quantity, row.unit, row.unitCost, row.formula]);
+  }
   return rows.map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
 

@@ -94,6 +94,7 @@
             <li>Escalation: each phase's (direct + contingency + soft) is multiplied by (1 + rate)<sup>months ÷ 12</sup>, using the phase's midpoint month. Costs are in today's dollars before escalation.</li>
             <li>Cost per dwelling unit = total project cost ÷ dwelling units; per acre = total ÷ gross site acres; per foot = total ÷ street length. Leave units or acres at 0 to hide them.</li>
             <li>Cash flow spreads each phase's escalated cost evenly across its months. Soft costs follow their phase's schedule, which is a simplification: design money really goes out earlier.</li>
+            <li><strong>Printable bid summary</strong> is one HTML file: the schedule, contingency, soft costs, escalation, cost per dwelling unit, and the quantity rules behind Generate. Open it and print. It is still an example estimate, not a bid. Generating again keeps unit costs you already edited.</li>
           </ul>
         </section>
       </div>
@@ -113,13 +114,14 @@
           <h3 class="mini-title">By phase</h3>
           <div id="phase-table" class="phase-table"></div>
           <div class="actions">
+            <button type="button" class="btn span-2" id="export-bid">Printable bid summary</button>
             <button type="button" class="btn" id="export-csv">Export CSV</button>
             <button type="button" class="btn" id="export-json">Save JSON</button>
             <button type="button" class="btn-ghost" id="import-json">Load JSON</button>
             <button type="button" class="btn-ghost" id="reset">Reset to example</button>
           </div>
           <input type="file" id="import-file" accept="application/json,.json" hidden>
-          <p class="hint">Saved automatically in this browser (localStorage). Nothing is uploaded.</p>
+          <p class="hint">Saved automatically in this browser (localStorage). Nothing is uploaded. The bid summary is a printable HTML file of this estimate, with contingency and escalation. The CSV includes the same quantity rules.</p>
         </div>
 
         <div class="panel chart-panel" aria-labelledby="chart-title">
