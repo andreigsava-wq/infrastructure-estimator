@@ -5,8 +5,8 @@
  */
 
 import {
-  CATEGORIES, basisMatchesItems, computeEstimate, developmentMetrics, formatMoney, formatNumber,
-  lineTotal, phaseIndex, quantityTrace, siteCostContext,
+  CATEGORIES, WORK_BY_ID, basisMatchesItems, computeEstimate, developmentMetrics, formatMoney, formatNumber,
+  lineTotal, phaseIndex, projectTraceInput, quantityTrace, siteCostContext,
 } from "./cost.js";
 
 export const BID_DISCLAIMER = "EXAMPLE unit costs and percentages. Not market data, a bid, or a quote. Replace them with your own numbers before you rely on this page.";
@@ -48,6 +48,10 @@ export function bidSummary(project) {
     direct: estimate.direct,
     contingency: estimate.contingency,
     contingencyPercent: Number(project.contingencyPercent) || 0,
+    generalConditions: estimate.generalConditions,
+    generalConditionsPercent: Number(project.generalConditionsPercent) || 0,
+    overheadProfit: estimate.overheadProfit,
+    overheadProfitPercent: Number(project.overheadProfitPercent) || 0,
     soft: estimate.softBreakdown,
     softTotal: estimate.soft,
     subtotal: estimate.subtotal,
@@ -59,7 +63,8 @@ export function bidSummary(project) {
     siteAcres: Number(params.siteAcres) || 0,
     corridorLF: Number(params.corridorLF) || 0,
     phases: estimate.phases,
-    basis: quantityTrace(params),
+    basis: quantityTrace(projectTraceInput(project)),
+    workLabel: WORK_BY_ID[project.workType] ? WORK_BY_ID[project.workType].label : "",
     basisMatchesItems: matches,
     basisNote: matches ? BASIS_MATCH : BASIS_DRIFT,
     site: context,
@@ -109,6 +114,8 @@ export function bidSummaryToHtml(project) {
     <td class="num">${p.durationMonths}</td>
     <td class="num">${esc(formatMoney(p.direct))}</td>
     <td class="num">${esc(formatMoney(p.contingency))}</td>
+    <td class="num">${esc(formatMoney(p.generalConditions))}</td>
+    <td class="num">${esc(formatMoney(p.overheadProfit))}</td>
     <td class="num">${esc(formatMoney(p.soft))}</td>
     <td class="num">${esc(formatMoney(p.escalationAmount))}</td>
     <td class="num">${esc(formatMoney(p.escalated))}</td>
@@ -180,7 +187,7 @@ export function bidSummaryToHtml(project) {
 <body>
 <header>
   <h1>${esc(b.name)}</h1>
-  <p class="sub">Infrastructure bid summary. Horizontal work only: streets and utilities. Summary totals are rounded to the nearest dollar, the same way the estimator shows them. Line amounts keep cents.</p>
+  <p class="sub">${b.workLabel ? `${esc(b.workLabel)}. ` : ""}Bid summary. Summary totals are rounded to the nearest dollar, the same way the estimator shows them. Line amounts keep cents. Unit costs are example placeholders.</p>
 </header>
 <div class="banner" role="note"><strong>These figures are examples until you replace them.</strong> ${esc(b.disclaimer)}</div>
 <section>
@@ -201,6 +208,8 @@ export function bidSummaryToHtml(project) {
     <tbody>
       <tr><td>Direct construction</td><td>${esc(formatMoney(b.direct))}</td></tr>
       <tr><td>Contingency (${esc(String(b.contingencyPercent))}% of direct)</td><td>${esc(formatMoney(b.contingency))}</td></tr>
+      <tr><td>General conditions (${esc(String(b.generalConditionsPercent))}% of direct)</td><td>${esc(formatMoney(b.generalConditions))}</td></tr>
+      <tr><td>Overhead and profit (${esc(String(b.overheadProfitPercent))}% of direct)</td><td>${esc(formatMoney(b.overheadProfit))}</td></tr>
       ${softRows}
       <tr><td>Subtotal, today's dollars</td><td>${esc(formatMoney(b.subtotal))}</td></tr>
       <tr><td>Escalation (${esc(String(b.escalationPercent))}% per year to each phase midpoint)</td><td>${esc(formatMoney(b.escalation))}</td></tr>
@@ -212,7 +221,7 @@ export function bidSummaryToHtml(project) {
 <section>
   <h2>Phases</h2>
   <table>
-    <thead><tr><th>Phase</th><th class="num">Start month</th><th class="num">Months</th><th class="num">Direct</th><th class="num">Contingency</th><th class="num">Soft costs</th><th class="num">Escalation</th><th class="num">Phase total</th></tr></thead>
+    <thead><tr><th>Phase</th><th class="num">Start month</th><th class="num">Months</th><th class="num">Direct</th><th class="num">Contingency</th><th class="num">General conditions</th><th class="num">Overhead and profit</th><th class="num">Soft costs</th><th class="num">Escalation</th><th class="num">Phase total</th></tr></thead>
     <tbody>${phaseRows}</tbody>
   </table>
 </section>

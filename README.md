@@ -2,7 +2,20 @@
 
 [![CI](https://github.com/andreigsava-wq/infrastructure-estimator/actions/workflows/ci.yml/badge.svg)](https://github.com/andreigsava-wq/infrastructure-estimator/actions/workflows/ci.yml)
 
-A rough cost for the **horizontal infrastructure of a development site**: streets, water, sanitary sewer, storm drain, sidewalks and street lights (and a bridge or culvert if you need one). Generate line items from a few site quantities, or import a City Planner site, then add contingency, soft costs and escalation, phase the work and see the cash flow. The headline numbers are **cost per dwelling unit, per acre and per foot of street**.
+A rough cost for **roads, bridges, buildings, retail, subway and transit, and utilities**, plus the original street-and-utility takeoff for a development site. Pick a category, edit the example rates, add contingency, general conditions, overhead and profit, and soft costs, then print a bid summary.
+
+![Cutaway of a bridge: deck and girders on concrete piers, with pipes running into the ground.](assets/xray-road-bridge.jpg)
+
+| Category | Main lines |
+| --- | --- |
+| Roads | Earthwork, base, asphalt or concrete paving, curb and gutter, sidewalk, striping, signals, lighting, storm drain |
+| Bridges | Piles, abutments, piers, girders, deck, barriers, bearings, joints, approach slabs |
+| Buildings | Site work, foundation, structure, envelope, interior framing and drywall, MEP, finishes, for residential, office, or mixed-use |
+| Retail | Storefront glazing, tenant improvements, parking, loading docks |
+| Subway/Transit | Station excavation, tunnel, track, platform, stairs, escalators, elevators, ventilation, systems |
+| Utilities | Water, sewer, storm, power, telecom, and gas trench |
+
+Every unit cost is an **example placeholder**. Replace it with your own local price. None of the rates are published, current, or regional.
 
 As an estimator I live in quantities and unit costs. This is the infrastructure end of a small urban development toolkit.
 
@@ -59,7 +72,7 @@ Source: [drywall-estimator](https://github.com/andreigsava-wq/drywall-estimator)
 | Storm drain 18 in / inlet / manhole | $140 per LF / $5,500 / $7,500 each |
 | Street light | $6,500 each |
 | Sidewalk / curb ramp | $14 per SF / $3,500 each |
-| Contingency / escalation | 20% of direct / 4% per year |
+| Contingency / general conditions / overhead and profit / escalation | 20% / 8% / 10% of direct / 4% per year |
 | Soft costs | design 12%, permits 3%, construction management 8%, right-of-way coordination 4% of direct |
 
 How it is calculated:
@@ -71,7 +84,7 @@ How it is calculated:
 
 ## Limitations
 
-- A parametric order-of-magnitude estimate, not a bid or an engineer's estimate. No earthwork balance, grading, utilities sizing, pump stations, detention ponds, dry utilities (power, gas, telecom), landscaping, land, or impact fees.
+- A parametric order-of-magnitude estimate, not a bid or an engineer's estimate. One category at a time. No earthwork balance, pavement design, or a real utility network. Land and impact fees are not included.
 - Quantities come from simple spacing rules on one representative street section.
 - One water, sewer and storm length each, taken from the street length on import. Real layouts differ.
 - Soft costs follow their phase's schedule; real design money goes out earlier.
