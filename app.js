@@ -2,7 +2,9 @@ import {
   CATEGORIES, CATEGORY_BY_ID, MAX_ITEMS, MAX_MONTHS, MAX_PHASES, UNITS, cashFlow, computeEstimate, defaultProject,
   estimateToCsv, formatCompact, formatMoney, formatNumber, generateItems, lineTotal, makeItem, newId, parseProject,
   serializeProject, developmentMetrics, parseSiteSummary, applySiteSummary, siteCostContext,
+  ratesFromItems, editedRateCount,
 } from "./cost.js";
+import { bidSummaryToHtml } from "./bid.js";
 
 const STORAGE_KEY = "infrastructure-estimator:v1";
 const $ = (sel) => document.querySelector(sel);
@@ -93,14 +95,22 @@ function syncParams() {
   $("#p-sidewalkBothSides").checked = !!project.params.sidewalkBothSides;
 }
 
+function generatedFromParams() {
+  const rates = ratesFromItems(project.items);
+  const items = generateItems(project.params, rates).map((i) => ({ ...i, phase: Math.min(i.phase, project.phases.length) }));
+  const rateNote = editedRateCount(rates)
+    ? " Unit costs you already edited were kept. Other lines still use the example rates."
+    : " Example unit costs.";
+  return { items, rateNote };
+}
 function applyGenerated(replace) {
-  const generated = generateItems(project.params).map((i) => ({ ...i, phase: Math.min(i.phase, project.phases.length) }));
-  if (!generated.length) {
+  const generated = generatedFromParams();
+  if (!generated.items.length) {
     flash("Nothing to generate. Enter a street length and widths first.");
     return;
   }
-  if (replace && project.items.length && !confirm("Replace all current line items with generated ones?")) return;
-  const next = replace ? generated : project.items.concat(generated);
+  if (replace && project.items.length && !confirm("Replace all current line items with generated ones? Unit costs you already edited are kept.")) return;
+  const next = replace ? generated.items : project.items.concat(generated.items);
   if (next.length > MAX_ITEMS) {
     flash(`Limit is ${MAX_ITEMS} line items.`);
     return;
@@ -108,7 +118,7 @@ function applyGenerated(replace) {
   project.items = next;
   renderItems();
   recalc();
-  flash(`${replace ? "Generated" : "Added"} ${generated.length} line items using the example unit costs.`);
+  flash(`${replace ? "Generated" : "Added"} ${generated.items.length} line items.${generated.rateNote}`);
 }
 $("#generate").addEventListener("click", () => applyGenerated(true));
 $("#import-site").addEventListener("click", () => $("#site-file").click());
@@ -120,16 +130,17 @@ $("#site-file").addEventListener("change", async (e) => {
     if (file.size > 500_000) throw new Error("That file is too large to be a site summary.");
     const site = parseSiteSummary(await file.text());
     if (!(site.streetLengthFt > 0)) throw new Error("The site summary has no streets. Paint street squares in the City Planner first.");
-    if (project.items.length && !confirm("Replace the street and utility quantities and line items with ones from this site?")) return;
+    if (project.items.length && !confirm("Replace the street and utility quantities and line items with ones from this site? Unit costs you already edited are kept.")) return;
     site.name = file.name.replace(/\.json$/i, "");
     project.site = site;
     project.params = applySiteSummary(project.params, site);
     syncParams();
-    project.items = generateItems(project.params).map((i) => ({ ...i, phase: Math.min(i.phase, project.phases.length) }));
+    const generated = generatedFromParams();
+    project.items = generated.items;
     renderItems();
     recalc();
     const types = site.buildingTypes.length ? ` Building types: ${site.buildingTypes.map((b) => b.name).join(", ")}.` : "";
-    $("#site-status").textContent = `Imported ${formatNumber(site.streetLengthFt)} ft of street, ${formatNumber(site.dwellingUnits)} DU on ${formatNumber(site.grossAcres, 1)} ac and generated ${project.items.length} line items.${types}`;
+    $("#site-status").textContent = `Imported ${formatNumber(site.streetLengthFt)} ft of street, ${formatNumber(site.dwellingUnits)} DU on ${formatNumber(site.grossAcres, 1)} ac and generated ${project.items.length} line items.${generated.rateNote}${types}`;
   } catch (err) {
     $("#site-status").textContent = `Could not import: ${err.message}`;
   }
@@ -492,7 +503,11 @@ function download(name, blob) {
 }
 $("#export-csv").addEventListener("click", () => {
   download("infrastructure-estimate.csv", new Blob([estimateToCsv(project)], { type: "text/csv" }));
-  flash("Exported infrastructure-estimate.csv.");
+  flash("Exported infrastructure-estimate.csv, including contingency, escalation and the quantity basis.");
+});
+$("#export-bid").addEventListener("click", () => {
+  download("infrastructure-bid-summary.html", new Blob([bidSummaryToHtml(project)], { type: "text/html" }));
+  flash("Downloaded infrastructure-bid-summary.html. Open it and print. Figures are examples until you replace them.");
 });
 $("#export-json").addEventListener("click", () => {
   download("infrastructure-project.json", new Blob([serializeProject(project)], { type: "application/json" }));

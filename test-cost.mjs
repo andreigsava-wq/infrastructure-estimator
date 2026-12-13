@@ -3,7 +3,18 @@ import {
   CATEGORIES, EXAMPLE_UNIT_COSTS, makeItem, generateItems, defaultParams, defaultProject, lineTotal,
   escalationFactor, computeEstimate, cashFlow, parseProject, serializeProject, csvCell, estimateToCsv,
   formatMoney, formatCompact, phaseIndex, developmentMetrics, parseSiteSummary, applySiteSummary, siteCostContext,
+  quantityTrace, ratesFromItems, editedRateCount, basisMatchesItems,
 } from "./cost.js";
+import { BID_DISCLAIMER, bidSummary, bidSummaryToHtml } from "./bid.js";
+
+let passed = 0;
+for (const name of ["equal", "ok", "deepEqual", "throws"]) {
+  const orig = assert[name].bind(assert);
+  assert[name] = (...args) => {
+    orig(...args);
+    passed += 1;
+  };
+}
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
@@ -291,4 +302,169 @@ assert.equal(formatCompact(0), "$0");
   assert.equal(parseProject({ ...JSON.parse(serializeProject(proj)), site: { buildingTypes: "x", dwellingUnits: -5 } }).site.dwellingUnits, 0);
 }
 
-console.log("All cost tests passed.");
+// quantity rules are explicit, and Generate is that trace with the EXAMPLE rates
+{
+  const trace = quantityTrace({ ...defaultParams(), corridorLF: 900, waterMainLF: 900, sewerMainLF: 900, roadWidthFt: 36, sidewalkWidthFt: 5, intersections: 1, bridgeLengthFt: 0, bridgeWidthFt: 0 });
+  const rule = (key) => trace.find((r) => r.key === key);
+  assert.equal(rule("pavement").quantity, 3600);
+  assert.equal(rule("pavement").formula, "900 ft x 36 ft / 9 = 3600 SY");
+  assert.equal(rule("pavement").unitCost, EXAMPLE_UNIT_COSTS.pavement.unitCost);
+  assert.equal(rule("curb").formula, "900 ft x 2 sides = 1800 LF");
+  assert.equal(rule("sidewalk").formula, "900 ft x 5 ft x 2 sides = 9000 SF");
+  assert.equal(rule("ramp").formula, "1 intersection x 4 = 4");
+  assert.equal(rule("hydrant").formula, "ceil(900 ft / 500 ft) = 2");
+  assert.equal(rule("manhole").formula, "ceil(900 ft / 400 ft) + 1 = 4");
+  assert.equal(rule("waterService").formula, "ceil(900 ft / 100 ft) x 2 sides = 18");
+  assert.equal(rule("streetLight").formula, "ceil(900 ft / 150 ft) = 6");
+  assert.equal(rule("stormPipe").quantity, 2000); // storm length was not overridden
+  assert.equal(rule("inlet").formula, "ceil(2000 ft / 300 ft) x 2 sides = 14");
+  assert.equal(trace.some((r) => r.key === "deck"), false);
+  const items = generateItems({ ...defaultParams(), corridorLF: 900, waterMainLF: 900, sewerMainLF: 900, roadWidthFt: 36, sidewalkWidthFt: 5, intersections: 1, bridgeLengthFt: 0, bridgeWidthFt: 0 });
+  assert.equal(items.length, trace.length);
+  trace.forEach((row, i) => {
+    assert.equal(items[i].description, row.description);
+    assert.equal(items[i].quantity, row.quantity);
+    assert.equal(items[i].unit, row.unit);
+    assert.equal(items[i].unitCost, row.unitCost);
+    assert.equal(items[i].category, row.category);
+    assert.equal(items[i].phase, row.phase);
+  });
+  const odd = quantityTrace({ corridorLF: 100, roadWidthFt: 10, sidewalkWidthFt: 0, waterMainLF: 0, sewerMainLF: 0, stormMainLF: 0, intersections: 0 });
+  assert.equal(odd.find((r) => r.key === "pavement").quantity, 111);
+  assert.equal(odd.find((r) => r.key === "pavement").formula, "100 ft x 10 ft / 9 = 111.111 SY, rounded to 111");
+  assert.equal(odd.some((r) => r.category === "water"), false);
+  const bridge = quantityTrace({ ...defaultParams(), bridgeLengthFt: 200, bridgeWidthFt: 30 });
+  assert.equal(bridge.find((r) => r.key === "deck").formula, "200 ft x 30 ft = 6000 SF");
+  assert.equal(bridge.find((r) => r.key === "pier").formula, "ceil(200 ft / 80 ft) - 1 = 2");
+  assert.equal(bridge.find((r) => r.key === "railing").formula, "200 ft x 2 sides = 400 LF");
+  assert.equal(quantityTrace({ ...defaultParams(), bridgeLengthFt: 40, bridgeWidthFt: 20 }).some((r) => r.key === "pier"), false);
+  assert.equal(quantityTrace({ ...defaultParams(), lotsServed: 42 }).find((r) => r.key === "lateral").formula, "42 lots served");
+  assert.equal(quantityTrace({ ...defaultParams(), sidewalkBothSides: false }).find((r) => r.key === "sidewalk").formula, "2000 ft x 5 ft x 1 side = 10000 SF");
+  assert.deepEqual(quantityTrace({ corridorLF: 0 }), []);
+}
+
+// edited unit costs survive another Generate; a bad override falls back to the example
+{
+  const items = generateItems(defaultParams());
+  items.find((i) => i.description === "Asphalt roadway, full depth").unitCost = 110;
+  const rates = ratesFromItems(items);
+  assert.equal(rates.pavement.unitCost, 110);
+  assert.equal(rates.base.unitCost, EXAMPLE_UNIT_COSTS.base.unitCost);
+  assert.equal(editedRateCount(rates), 1);
+  assert.equal(generateItems(defaultParams(), rates).find((i) => i.description === "Asphalt roadway, full depth").unitCost, 110);
+  assert.equal(generateItems(defaultParams(), rates).find((i) => i.description === "Excavation and aggregate base").unitCost, 28);
+  const custom = quantityTrace({ corridorLF: 90, roadWidthFt: 10, sidewalkWidthFt: 0, waterMainLF: 0, sewerMainLF: 0, stormMainLF: 0, intersections: 0 }, {
+    pavement: { unitCost: 12.5, description: "Job asphalt" },
+    base: { unitCost: -4 },
+    curb: { unitCost: "nope" },
+  });
+  assert.equal(custom.find((r) => r.key === "pavement").unitCost, 12.5);
+  assert.equal(custom.find((r) => r.key === "pavement").description, "Job asphalt");
+  assert.equal(custom.find((r) => r.key === "base").unitCost, 28);
+  assert.equal(custom.find((r) => r.key === "curb").unitCost, EXAMPLE_UNIT_COSTS.curb.unitCost);
+  const renamed = generateItems(defaultParams());
+  renamed.find((i) => i.description === "Asphalt roadway, full depth").description = "Renamed";
+  renamed.find((i) => i.description === "Renamed").unitCost = 1;
+  assert.equal(ratesFromItems(renamed).pavement.unitCost, EXAMPLE_UNIT_COSTS.pavement.unitCost);
+}
+
+// schedule matches the rules until someone edits a quantity
+{
+  const fresh = defaultProject();
+  assert.equal(basisMatchesItems(fresh), true);
+  fresh.items.find((i) => i.description === "Asphalt roadway, full depth").unitCost = 110;
+  assert.equal(basisMatchesItems(fresh), true);
+  fresh.items[0].quantity += 1;
+  assert.equal(basisMatchesItems(fresh), false);
+  assert.equal(basisMatchesItems(tiny()), false);
+}
+
+// printable bid summary: contingency, escalation, and the quantity basis, with example rates labeled
+{
+  const summary = bidSummary(tiny());
+  assert.equal(summary.disclaimer, BID_DISCLAIMER);
+  assert.equal(summary.direct, 10000);
+  assert.equal(summary.contingency, 1000);
+  assert.equal(summary.contingencyPercent, 10);
+  assert.equal(summary.softTotal, 1500);
+  assert.equal(summary.soft[0].amount, 1000);
+  assert.equal(summary.escalation, 0);
+  assert.equal(summary.escalationPercent, 0);
+  assert.equal(summary.total, 12500);
+  assert.equal(summary.schedule.find((s) => s.id === "road").subtotal, 5000);
+  assert.equal(summary.schedule.find((s) => s.id === "sewer"), undefined);
+  assert.equal(summary.schedule.reduce((n, s) => n + s.subtotal, 0), summary.direct);
+  assert.equal(summary.basisMatchesItems, false);
+  assert.ok(summary.basisNote.includes("differs"));
+  assert.ok(summary.basis.some((row) => row.formula.includes("ft x")));
+  const escBid = tiny();
+  escBid.escalationPercent = 6;
+  const priced = bidSummary(escBid);
+  close(priced.total, computeEstimate(escBid).total);
+  close(priced.escalation, computeEstimate(escBid).escalation);
+  assert.ok(priced.escalation > 0);
+  assert.equal(priced.phases[0].factor, computeEstimate(escBid).phases[0].factor);
+
+  const html = bidSummaryToHtml(tiny());
+  assert.ok(html.startsWith("<!DOCTYPE html>"));
+  assert.ok(html.includes(BID_DISCLAIMER));
+  assert.ok(html.includes("Contingency (10% of direct)"));
+  assert.ok(html.includes("Escalation (0% per year to each phase midpoint)"));
+  assert.ok(html.includes("Total project cost"));
+  assert.ok(html.includes("$12,500"));
+  assert.ok(html.includes("$5,000.00"));
+  assert.ok(html.includes("<h2>Streets</h2>"));
+  assert.ok(!html.includes("<h2>Sanitary sewer</h2>"));
+  assert.ok(html.includes("Paving"));
+  assert.ok(html.includes("EXAMPLE"));
+  assert.equal(/<script/i.test(html), false);
+  assert.equal(/<link\b/i.test(html), false);
+  assert.equal(/\ssrc\s*=/i.test(html), false);
+  assert.equal(/\shref\s*=/i.test(html), false);
+  const evil = tiny();
+  evil.name = `<script>alert("x")</script>`;
+  evil.items[0].description = `<img src=x onerror=alert(1)>`;
+  evil.phases[0].name = `</td><script>alert(1)</script>`;
+  const safe = bidSummaryToHtml(evil);
+  assert.equal(/<script/i.test(safe), false);
+  assert.equal(/<img/i.test(safe), false);
+  assert.ok(safe.includes("&lt;script&gt;"));
+  assert.ok(safe.includes("&lt;img"));
+  assert.ok(safe.includes("Not a bid"));
+
+  const freshHtml = bidSummaryToHtml(defaultProject());
+  assert.ok(freshHtml.includes("match Generate"));
+  const empty = defaultProject();
+  empty.items = [];
+  assert.ok(bidSummaryToHtml(empty).includes("No line items yet."));
+  assert.equal(bidSummary(empty).total, 0);
+
+  const withSite = defaultProject();
+  withSite.site = {
+    ...parseSiteSummary({
+      schema: "urban-dev/site-summary", version: 1, grossAcres: 20, streetLengthFt: 3000, intersections: 2, dwellingUnits: 200,
+      buildingTypes: [{ name: "Sample duplex", count: 100, units: 200, estimatedCost: 17160000 }],
+    }),
+    name: "Test site",
+  };
+  const siteHtml = bidSummaryToHtml(withSite);
+  assert.ok(siteHtml.includes("Test site"));
+  assert.ok(siteHtml.includes("Infrastructure share of one home"));
+  assert.ok(siteHtml.includes("not part of the infrastructure total"));
+}
+
+// CSV carries the same quantity basis, and a comma in a formula stays inside one cell
+{
+  const csvBasis = estimateToCsv(defaultProject());
+  assert.ok(csvBasis.includes("QUANTITY BASIS"));
+  assert.ok(csvBasis.includes("EXAMPLE placeholders"));
+  assert.ok(csvBasis.includes("2000 ft x 36 ft / 9 = 8000 SY"));
+  const oddProject = defaultProject();
+  oddProject.params = { ...oddProject.params, corridorLF: 100, roadWidthFt: 10, waterMainLF: 0, sewerMainLF: 0, stormMainLF: 0, sidewalkWidthFt: 0, intersections: 0, bridgeLengthFt: 0, bridgeWidthFt: 0 };
+  oddProject.items = [];
+  const oddCsv = estimateToCsv(oddProject);
+  assert.ok(oddCsv.includes('"100 ft x 10 ft / 9 = 111.111 SY, rounded to 111"'));
+  assert.ok(oddCsv.includes("TOTAL PROJECT COST,,,,,0"));
+}
+
+console.log(`All cost tests passed (${passed}).`);

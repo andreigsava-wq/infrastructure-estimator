@@ -223,6 +223,7 @@ a:hover { color: var(--accent-deep); }
 .stats .k { color: var(--results-muted); }
 .stats .v { font-weight: 650; text-align: right; }
 .results .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.results .actions .span-2 { grid-column: 1 / -1; }
 .results .actions .btn { background: var(--results-ink); color: var(--results); }
 .results .actions .btn:hover { background: #fff; }
 .results .actions .btn-ghost { background: transparent; border: 1px solid var(--results-line); color: var(--results-ink); }
