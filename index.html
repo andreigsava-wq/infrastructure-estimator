@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Rough site infrastructure cost for a subdivision or development site: streets, water, sanitary sewer, storm drain, sidewalks and street lights, with cost per dwelling unit and per acre. Example numbers only.">
+  <meta name="description" content="Rough cost for roads, bridges, buildings, retail, subway, or utilities. Example unit rates only. Replace them with your own local prices.">
   <meta name="theme-color" content="#f3efe6">
   <title>Infrastructure Estimator</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231a1714'/%3E%3Crect x='4' y='20' width='24' height='4' fill='%23f3efe6'/%3E%3Crect x='8' y='10' width='4' height='10' fill='%23c4a574'/%3E%3Crect x='20' y='10' width='4' height='10' fill='%23c4a574'/%3E%3Cpath d='M6 10h20' stroke='%238a3b1c' stroke-width='3'/%3E%3C/svg%3E">
@@ -21,7 +21,7 @@
       </svg>
       <div>
         <h1>Infrastructure Estimator</h1>
-        <p class="lede">Horizontal infrastructure for a development site: streets, water, sanitary sewer, storm drain, sidewalks and street lights. Generate line items from a few site quantities (or a City Planner site), add contingency, soft costs and escalation, and see cost per dwelling unit and per acre. Not a bid.</p>
+        <p class="lede">Rough cost for roads, bridges, buildings, retail, subway, or utilities. Pick a category, edit the example rates, and print a bid summary. Not a bid.</p>
       </div>
     </header>
     <nav class="flow" aria-label="Urban development toolkit">
@@ -33,15 +33,19 @@
       <a href="../infrastructure-estimator/" aria-current="page" title="Price streets and utilities"><span class="n">3</span>Infrastructure</a>
     </nav>
 
-    <div class="banner"><strong>Every unit cost and percentage here is an EXAMPLE.</strong> They are made-up placeholders so the math has something to chew on. They are not market data or a quote. Replace them with your own numbers.</div>
+    <div class="banner"><strong>Every unit cost is an EXAMPLE placeholder.</strong> Replace it with your own local price. Nothing here is a published, current, or regional rate.</div>
 
     <div class="layout">
       <div>
         <section class="panel" aria-labelledby="params-title">
           <div class="panel-head">
-            <h2 id="params-title">Site quantities</h2>
+            <h2 id="params-title">Quantities</h2>
             <span class="example-flag">Example quantities</span>
           </div>
+          <div class="toolbar work-types" id="work-types" role="radiogroup" aria-label="Category"></div>
+          <figure class="cutaway" id="cutaway" hidden>
+            <img id="cutaway-img" alt="" width="1280" height="720">
+          </figure>
           <div class="import-row">
             <button type="button" class="btn-ghost" id="import-site">← Import from City Planner</button>
             <span class="hint">Load a site-summary file: street length, intersections, units and acres fill in, and line items are generated.</span>
@@ -53,7 +57,7 @@
             <button type="button" class="btn" id="generate">Generate line items</button>
             <button type="button" class="btn-ghost" id="append">Add to existing</button>
           </div>
-          <p class="hint">Quantities come from simple rules (pavement SY = length × width ÷ 9, hydrants every N ft, two storm inlets per spacing, and so on). Dwelling units and site area only drive the cost per DU and per acre. Generated items use the example unit costs. Edit any line afterward.</p>
+          <p class="hint">Generate fills the lines below. Unit costs are example placeholders. Edit any line after.</p>
         </section>
 
         <section class="panel" aria-labelledby="items-title">
@@ -79,6 +83,8 @@
           </div>
           <div class="grid-2">
             <div class="field"><label for="contingency">Contingency (% of direct)</label><div class="field-control"><input id="contingency" type="number" inputmode="decimal" min="0" step="1"><span class="suffix">%</span></div></div>
+            <div class="field"><label for="general">General conditions (% of direct)</label><div class="field-control"><input id="general" type="number" inputmode="decimal" min="0" max="100" step="1"><span class="suffix">%</span></div></div>
+            <div class="field"><label for="overhead">Overhead and profit (% of direct)</label><div class="field-control"><input id="overhead" type="number" inputmode="decimal" min="0" max="100" step="1"><span class="suffix">%</span></div></div>
             <div class="field"><label for="escalation">Escalation (per year)</label><div class="field-control"><input id="escalation" type="number" inputmode="decimal" min="0" max="50" step="0.5"><span class="suffix">%</span></div></div>
           </div>
           <h3 class="mini-title">Soft costs (% of direct construction)</h3>
@@ -90,7 +96,7 @@
           <h2 id="how-title">How the numbers work</h2>
           <ul>
             <li>Direct cost = Σ quantity × unit cost.</li>
-            <li>Contingency = direct × contingency %. Soft costs = direct × each soft-cost %.</li>
+            <li>Contingency, general conditions, overhead and profit, and soft costs are each a percent of direct cost. They do not compound on each other.</li>
             <li>Escalation: each phase's (direct + contingency + soft) is multiplied by (1 + rate)<sup>months ÷ 12</sup>, using the phase's midpoint month. Costs are in today's dollars before escalation.</li>
             <li>Cost per dwelling unit = total project cost ÷ dwelling units; per acre = total ÷ gross site acres; per foot = total ÷ street length. Leave units or acres at 0 to hide them.</li>
             <li>Cash flow spreads each phase's escalated cost evenly across its months. Soft costs follow their phase's schedule, which is a simplification: design money really goes out earlier.</li>

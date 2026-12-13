@@ -1,6 +1,6 @@
 import {
-  CATEGORIES, CATEGORY_BY_ID, MAX_ITEMS, MAX_MONTHS, MAX_PHASES, UNITS, cashFlow, computeEstimate, defaultProject,
-  estimateToCsv, formatCompact, formatMoney, formatNumber, generateItems, lineTotal, makeItem, newId, parseProject,
+  CATEGORIES, CATEGORY_BY_ID, MAX_ITEMS, MAX_MONTHS, MAX_PHASES, UNITS, WORK_BY_ID, WORK_TYPES, cashFlow, computeEstimate, defaultPhases, defaultProject,
+  estimateToCsv, exampleProject, formatCompact, formatMoney, formatNumber, generateItems, lineTotal, makeItem, newId, parseProject,
   serializeProject, developmentMetrics, parseSiteSummary, applySiteSummary, siteCostContext,
   ratesFromItems, editedRateCount,
 } from "./cost.js";
@@ -10,7 +10,7 @@ const STORAGE_KEY = "infrastructure-estimator:v1";
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-let project = loadSaved() || defaultProject();
+let project = loadSaved() || exampleProject("road");
 let saveTimer = 0;
 
 function loadSaved() {
@@ -54,50 +54,143 @@ const PARAM_FIELDS = [
   ["bridgeWidthFt", "Bridge / culvert width", "ft", 1],
 ];
 
-function buildParams() {
-  const el = $("#params");
-  el.innerHTML =
-    PARAM_FIELDS.map(
-      ([key, label, suffix, step]) =>
-        `<div class="field"><label for="p-${key}">${label}</label><div class="field-control"><input id="p-${key}" data-param="${key}" type="number" inputmode="decimal" min="0" step="${step}">${suffix ? `<span class="suffix">${suffix}</span>` : ""}</div></div>`,
-    ).join("") +
-    `<label class="check"><input type="checkbox" id="p-sidewalkBothSides" data-param="sidewalkBothSides"> Sidewalk on both sides</label>`;
-  el.addEventListener("input", (e) => {
-    const input = e.target.closest("[data-param]");
-    if (!input) return;
-    const key = input.dataset.param;
-    if (key === "sidewalkBothSides") {
-      project.params[key] = input.checked;
-    } else {
-      const n = Number(input.value);
-      const ok = input.value !== "" && Number.isFinite(n) && n >= 0;
-      input.parentElement.classList.toggle("invalid", !ok);
-      input.classList.toggle("invalid", !ok);
-      if (!ok) return;
-      const old = project.params[key];
-      project.params[key] = n;
-      recalc(); // cost per DU / acre / foot use these
-      // water, sewer and storm lengths follow the street length until you change them on their own
-      if (key === "corridorLF") {
-        for (const k of ["waterMainLF", "sewerMainLF", "stormMainLF"]) {
-          if (project.params[k] === old) {
-            project.params[k] = n;
-            $(`#p-${k}`).value = n;
-          }
+const SHORT_FIELDS = {
+  road: [
+    ["corridorLF", "Length", "ft", 10],
+    ["roadWidthFt", "Width", "ft", 1],
+  ],
+  bridge: [
+    ["bridgeLengthFt", "Length", "ft", 5],
+    ["bridgeWidthFt", "Width", "ft", 1],
+  ],
+  building: [
+    ["buildingGfaSf", "Gross floor area", "sf", 100],
+    ["buildingFloors", "Floors", "", 1],
+  ],
+  retail: [
+    ["shopAreaSf", "Shop area", "sf", 100],
+    ["storefrontSf", "Storefront", "sf", 10],
+    ["parkingStalls", "Parking stalls", "", 1],
+    ["dockCount", "Loading docks", "", 1],
+  ],
+  transit: [
+    ["tunnelLengthFt", "Tunnel length", "ft", 10],
+    ["stationLengthFt", "Station length", "ft", 10],
+  ],
+  utility: [["corridorLF", "Trench length", "ft", 10]],
+};
+
+function currentFields() {
+  return SHORT_FIELDS[project.workType] || PARAM_FIELDS;
+}
+function choiceSeg(choice, label, options, current) {
+  return `<div class="seg" role="radiogroup" aria-label="${label}">${options
+    .map(([value, text]) => `<button type="button" data-choice="${choice}" data-value="${value}" aria-pressed="${value === current}">${text}</button>`)
+    .join("")}</div>`;
+}
+function renderParams() {
+  const fields = currentFields();
+  const site = !SHORT_FIELDS[project.workType];
+  let extra = "";
+  if (project.workType === "road") extra = choiceSeg("pavement", "Pavement", [["asphalt", "Asphalt"], ["concrete", "Concrete"]], project.pavement || "asphalt");
+  if (project.workType === "building") extra = choiceSeg("buildingUse", "Building use", [["residential", "Residential"], ["office", "Office"], ["mixed", "Mixed-use"]], project.buildingUse || "residential");
+  $("#params").innerHTML =
+    fields
+      .map(
+        ([key, label, suffix, step]) =>
+          `<div class="field"><label for="p-${key}">${label}</label><div class="field-control"><input id="p-${key}" data-param="${key}" type="number" inputmode="decimal" min="0" step="${step}">${suffix ? `<span class="suffix">${suffix}</span>` : ""}</div></div>`,
+      )
+      .join("") +
+    (site ? `<label class="check"><input type="checkbox" id="p-sidewalkBothSides" data-param="sidewalkBothSides"> Sidewalk on both sides</label>` : "") +
+    extra;
+}
+function onParamInput(e) {
+  const input = e.target.closest("[data-param]");
+  if (!input) return;
+  const key = input.dataset.param;
+  if (key === "sidewalkBothSides") {
+    project.params[key] = input.checked;
+  } else {
+    const n = Number(input.value);
+    const ok = input.value !== "" && Number.isFinite(n) && n >= 0;
+    input.parentElement.classList.toggle("invalid", !ok);
+    input.classList.toggle("invalid", !ok);
+    if (!ok) return;
+    const old = project.params[key];
+    project.params[key] = n;
+    recalc();
+    if (key === "corridorLF" && !SHORT_FIELDS[project.workType]) {
+      for (const k of ["waterMainLF", "sewerMainLF", "stormMainLF"]) {
+        if (project.params[k] === old) {
+          project.params[k] = n;
+          const el = $(`#p-${k}`);
+          if (el) el.value = n;
         }
       }
     }
-    save();
-  });
+  }
+  save();
+}
+function onParamChoice(e) {
+  const btn = e.target.closest("[data-choice]");
+  if (!btn || project[btn.dataset.choice] === btn.dataset.value) return;
+  project[btn.dataset.choice] = btn.dataset.value;
+  const generated = generatedFromParams();
+  project.items = generated.items;
+  renderParams();
+  syncParams();
+  renderItems();
+  recalc();
 }
 function syncParams() {
-  for (const [key] of PARAM_FIELDS) $(`#p-${key}`).value = project.params[key];
-  $("#p-sidewalkBothSides").checked = !!project.params.sidewalkBothSides;
+  for (const [key] of currentFields()) {
+    const el = $(`#p-${key}`);
+    if (el) el.value = project.params[key];
+  }
+  const sw = $("#p-sidewalkBothSides");
+  if (sw) sw.checked = !!project.params.sidewalkBothSides;
+}
+function renderWorkTypes() {
+  $("#work-types").innerHTML = WORK_TYPES.map((w) => {
+    const on = w.id === project.workType;
+    return `<button type="button" class="tool" role="radio" aria-checked="${on}" aria-pressed="${on}" data-work="${w.id}">${w.label}</button>`;
+  }).join("");
+}
+function renderCutaway() {
+  const w = WORK_BY_ID[project.workType];
+  const fig = $("#cutaway");
+  if (!w) {
+    fig.hidden = true;
+    return;
+  }
+  fig.hidden = false;
+  const img = $("#cutaway-img");
+  if (img.getAttribute("src") !== w.image) img.src = w.image;
+  img.alt = w.alt;
+}
+function selectWork(id) {
+  if (!WORK_BY_ID[id] || id === project.workType) return;
+  if (project.items.length && !confirm("Replace line items with the example for this category?")) {
+    renderWorkTypes();
+    return;
+  }
+  const keep = {
+    contingencyPercent: project.contingencyPercent,
+    generalConditionsPercent: project.generalConditionsPercent,
+    overheadProfitPercent: project.overheadProfitPercent,
+    escalationPercent: project.escalationPercent,
+    softCosts: project.softCosts,
+  };
+  project = { ...exampleProject(id), ...keep };
+  syncAll();
 }
 
+function traceArgs() {
+  return { ...project.params, workType: project.workType, buildingUse: project.buildingUse, pavement: project.pavement };
+}
 function generatedFromParams() {
   const rates = ratesFromItems(project.items);
-  const items = generateItems(project.params, rates).map((i) => ({ ...i, phase: Math.min(i.phase, project.phases.length) }));
+  const items = generateItems(traceArgs(), rates).map((i) => ({ ...i, phase: Math.min(i.phase, project.phases.length) }));
   const rateNote = editedRateCount(rates)
     ? " Unit costs you already edited were kept. Other lines still use the example rates."
     : " Example unit costs.";
@@ -106,7 +199,7 @@ function generatedFromParams() {
 function applyGenerated(replace) {
   const generated = generatedFromParams();
   if (!generated.items.length) {
-    flash("Nothing to generate. Enter a street length and widths first.");
+    flash("Nothing to generate. Enter the quantities first.");
     return;
   }
   if (replace && project.items.length && !confirm("Replace all current line items with generated ones? Unit costs you already edited are kept.")) return;
@@ -133,12 +226,12 @@ $("#site-file").addEventListener("change", async (e) => {
     if (project.items.length && !confirm("Replace the street and utility quantities and line items with ones from this site? Unit costs you already edited are kept.")) return;
     site.name = file.name.replace(/\.json$/i, "");
     project.site = site;
+    project.workType = "site";
+    project.phases = defaultPhases();
     project.params = applySiteSummary(project.params, site);
-    syncParams();
     const generated = generatedFromParams();
     project.items = generated.items;
-    renderItems();
-    recalc();
+    syncAll();
     const types = site.buildingTypes.length ? ` Building types: ${site.buildingTypes.map((b) => b.name).join(", ")}.` : "";
     $("#site-status").textContent = `Imported ${formatNumber(site.streetLengthFt)} ft of street, ${formatNumber(site.dwellingUnits)} DU on ${formatNumber(site.grossAcres, 1)} ac and generated ${project.items.length} line items.${generated.rateNote}${types}`;
   } catch (err) {
@@ -351,6 +444,8 @@ function bindPercent(sel, key, max) {
   });
 }
 bindPercent("#contingency", "contingencyPercent", 200);
+bindPercent("#general", "generalConditionsPercent", 100);
+bindPercent("#overhead", "overheadProfitPercent", 100);
 bindPercent("#escalation", "escalationPercent", 50);
 
 // ---------- results ----------
@@ -375,6 +470,8 @@ function renderResults(e) {
   const rows = [
     ["Direct construction", formatMoney(e.direct)],
     [`Contingency (${trim(project.contingencyPercent)}%)`, formatMoney(e.contingency)],
+    [`General conditions (${trim(project.generalConditionsPercent || 0)}%)`, formatMoney(e.generalConditions || 0)],
+    [`Overhead and profit (${trim(project.overheadProfitPercent || 0)}%)`, formatMoney(e.overheadProfit || 0)],
     [`Soft costs (${trim(e.softPercent)}%)`, formatMoney(e.soft)],
     ["Subtotal, today's dollars", formatMoney(e.subtotal)],
     [`Escalation (${trim(project.escalationPercent)}%/yr)`, formatMoney(e.escalation)],
@@ -383,8 +480,9 @@ function renderResults(e) {
     rows.map(([k, v]) => `<li><span class="k">${esc(k)}</span><span class="v">${v}</span></li>`).join("") +
     `<li class="total-row"><span class="k">Total project cost</span><span class="v strong">${formatMoney(e.total)}</span></li>`;
 
-  const max = Math.max(1, ...Object.values(e.byCategory));
-  $("#cats").innerHTML = CATEGORIES.map((c) => {
+  const shown = CATEGORIES.filter((c) => (e.byCategory[c.id] || 0) > 0);
+  const max = Math.max(1, ...shown.map((c) => e.byCategory[c.id]));
+  $("#cats").innerHTML = shown.map((c) => {
     const v = e.byCategory[c.id] || 0;
     return `<div class="cat-row"><span class="name">${c.label}</span><span class="bar"><span style="width:${(100 * v) / max}%;background:${c.color}"></span></span><span class="amt">${formatMoney(v)}</span></div>`;
   }).join("");
@@ -482,8 +580,15 @@ function renderChart(e) {
 
 // ---------- actions ----------
 function syncAll() {
+  const title = WORK_BY_ID[project.workType];
+  $("#params-title").textContent = title ? title.label : "Site quantities";
+  renderWorkTypes();
+  renderCutaway();
+  renderParams();
   syncParams();
   $("#contingency").value = project.contingencyPercent;
+  $("#general").value = project.generalConditionsPercent || 0;
+  $("#overhead").value = project.overheadProfitPercent || 0;
   $("#escalation").value = project.escalationPercent;
   renderItems();
   renderPhases();
@@ -529,11 +634,16 @@ $("#import-file").addEventListener("change", async (e) => {
 });
 $("#reset").addEventListener("click", () => {
   if (!confirm("Reset everything to the example project?")) return;
-  project = defaultProject();
+  project = WORK_BY_ID[project.workType] ? exampleProject(project.workType) : defaultProject();
   syncAll();
   flash("Reset to the example project.");
 });
+$("#work-types").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-work]");
+  if (btn) selectWork(btn.dataset.work);
+});
+$("#params").addEventListener("input", onParamInput);
+$("#params").addEventListener("click", onParamChoice);
 
 // ---------- start ----------
-buildParams();
 syncAll();

@@ -93,3 +93,20 @@ How the Infrastructure Estimator uses it: street length becomes the street lengt
 - Reader, site summary: `parseSiteSummary()` and `applySiteSummary()` in `infrastructure-estimator/cost.js`
 
 Each repository has a copy of this file. Keep them the same.
+
+## Estimator categories
+
+The shared files above are unchanged. Inside the estimator, a category picker prices one kind of work at a time. A City Planner site summary still fills the original street-and-utility takeoff only.
+
+| Category | Lines the quantities build |
+| --- | --- |
+| Roads | Earthwork, base, asphalt or concrete, curb and gutter, sidewalk, striping, signals, lighting, storm drain |
+| Bridges | Piles, abutments, piers, girders, deck, barriers, bearings, joints, approach slabs |
+| Buildings | Site work, foundation, structure, envelope, interior framing and drywall, MEP, and finishes, for residential, office, or mixed-use |
+| Retail | Storefront glazing, tenant improvements, parking, loading docks |
+| Subway/Transit | Station excavation, tunnel, track, platform, stairs, escalators, elevators, ventilation, systems |
+| Utilities | Water, sewer, storm, power, telecom, and gas |
+
+General conditions and overhead and profit are example percents of direct cost, along with contingency. Every unit rate is a placeholder to replace with local pricing.
+
+![Cutaway of a two-story wood-frame house with joists, studs, plumbing, ducts, and wiring.](assets/xray-house.jpg)

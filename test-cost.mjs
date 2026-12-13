@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import {
-  CATEGORIES, EXAMPLE_UNIT_COSTS, makeItem, generateItems, defaultParams, defaultProject, lineTotal,
+  CATEGORIES, EXAMPLE_UNIT_COSTS, EXAMPLE_RULES, WORK_TYPES, makeItem, generateItems, defaultParams, defaultProject, lineTotal,
   escalationFactor, computeEstimate, cashFlow, parseProject, serializeProject, csvCell, estimateToCsv,
   formatMoney, formatCompact, phaseIndex, developmentMetrics, parseSiteSummary, applySiteSummary, siteCostContext,
-  quantityTrace, ratesFromItems, editedRateCount, basisMatchesItems,
+  quantityTrace, ratesFromItems, editedRateCount, basisMatchesItems, exampleProject,
 } from "./cost.js";
 import { BID_DISCLAIMER, bidSummary, bidSummaryToHtml } from "./bid.js";
 
@@ -465,6 +465,153 @@ assert.equal(formatCompact(0), "$0");
   const oddCsv = estimateToCsv(oddProject);
   assert.ok(oddCsv.includes('"100 ft x 10 ft / 9 = 111.111 SY, rounded to 111"'));
   assert.ok(oddCsv.includes("TOTAL PROJECT COST,,,,,0"));
+}
+
+// general conditions and overhead are percents of direct, and absent fields stay at zero
+{
+  assert.equal(computeEstimate(tiny()).total, 12500);
+  assert.equal(computeEstimate(tiny()).generalConditions, 0);
+  assert.equal(computeEstimate(tiny()).overheadProfit, 0);
+  const marked = tiny();
+  marked.generalConditionsPercent = 10;
+  marked.overheadProfitPercent = 5;
+  const em = computeEstimate(marked);
+  assert.equal(em.generalConditions, 1000);
+  assert.equal(em.overheadProfit, 500);
+  assert.equal(em.subtotal, 14000);
+  assert.equal(em.total, 14000);
+  assert.ok(estimateToCsv(marked).includes("General conditions (10% of direct)"));
+  assert.ok(estimateToCsv(marked).includes("Overhead and profit (5% of direct)"));
+  assert.ok(bidSummaryToHtml(marked).includes("General conditions (10% of direct)"));
+  assert.ok(bidSummaryToHtml(marked).includes("Overhead and profit (5% of direct)"));
+  assert.equal(defaultProject().generalConditionsPercent, 8);
+  assert.equal(defaultProject().overheadProfitPercent, 10);
+}
+
+// category takeoffs: short quantity rules and totals. The street takeoff is unchanged.
+{
+  const siteKeys = quantityTrace(defaultParams()).map((r) => r.key);
+  assert.deepEqual(siteKeys, ["waterMain", "valve", "hydrant", "waterService", "sewerMain", "manhole", "lateral", "stormPipe", "stormManhole", "inlet", "base", "pavement", "curb", "sidewalk", "ramp", "streetLight"]);
+  assert.equal(quantityTrace({ ...defaultParams(), buildingGfaSf: 9000, workType: "site" }).some((r) => r.category === "building"), false);
+
+  function priced(workType, extra = {}) {
+    const input = { ...exampleProject(workType).params, workType, buildingUse: extra.buildingUse || "residential", pavement: extra.pavement || "asphalt", ...extra.params };
+    const items = generateItems(input);
+    const direct = items.reduce((n, i) => n + lineTotal(i), 0);
+    const project = {
+      contingencyPercent: 0, generalConditionsPercent: 0, overheadProfitPercent: 0, escalationPercent: 0, softCosts: [],
+      phases: [{ id: "p", name: "Construction", startMonth: 0, durationMonths: 1 }],
+      params: input, items, workType, buildingUse: input.buildingUse, pavement: input.pavement,
+    };
+    const estimate = computeEstimate(project);
+    assert.equal(estimate.direct, direct);
+    assert.equal(estimate.total, direct);
+    assert.ok(direct > 0);
+    for (const item of items) {
+      const ex = Object.values(EXAMPLE_UNIT_COSTS).find((u) => u.description === item.description);
+      assert.equal(item.unitCost, ex.unitCost);
+      assert.ok(CATEGORIES.some((c) => c.id === item.category));
+    }
+    return items;
+  }
+  const qty = (items, desc) => items.find((i) => i.description === desc).quantity;
+
+  const road = priced("road");
+  assert.equal(qty(road, "Earthwork"), 2000);
+  assert.equal(qty(road, "Excavation and aggregate base"), 4000);
+  assert.equal(qty(road, "Asphalt roadway, full depth"), 4000);
+  assert.equal(qty(road, "Curb and gutter"), 2000);
+  assert.equal(qty(road, "Concrete sidewalk"), 10000);
+  assert.equal(qty(road, "Pavement striping"), 2000);
+  assert.equal(qty(road, "Traffic signal"), 1);
+  assert.equal(qty(road, "Street light (pole, fixture, conduit)"), Math.ceil(1000 / EXAMPLE_RULES.lightSpacingFt));
+  assert.equal(qty(road, "Storm drain pipe, 18 in, installed"), 1000);
+  assert.equal(road.some((i) => i.description === "Water main, 8 in, installed"), false);
+  assert.equal(quantityTrace({ workType: "road", corridorLF: 1000, roadWidthFt: 36 }).find((r) => r.key === "earthwork").formula, "1000 ft x 36 ft x 1.5 ft / 27 = 2000 CY");
+  const concrete = priced("road", { pavement: "concrete" });
+  assert.equal(concrete.some((i) => i.description === "Concrete pavement"), true);
+  assert.equal(concrete.some((i) => i.description === "Asphalt roadway, full depth"), false);
+  assert.deepEqual(quantityTrace({ workType: "road", corridorLF: 0, roadWidthFt: 36 }), []);
+
+  const bridge = priced("bridge");
+  assert.equal(qty(bridge, "Bridge piles"), 18);
+  assert.equal(qty(bridge, "Bridge abutment"), 2);
+  assert.equal(qty(bridge, "Bridge pier"), 1);
+  assert.equal(qty(bridge, "Bridge girders"), 640);
+  assert.equal(qty(bridge, "Bridge deck and superstructure"), 4800);
+  assert.equal(qty(bridge, "Bridge barrier"), 320);
+  assert.equal(qty(bridge, "Bridge bearing"), 12);
+  assert.equal(qty(bridge, "Bridge joint"), 60);
+  assert.equal(qty(bridge, "Approach slab"), 2);
+  assert.equal(quantityTrace({ workType: "bridge", bridgeLengthFt: 40, bridgeWidthFt: 20 }).some((r) => r.key === "pier"), false);
+  assert.equal(quantityTrace({ workType: "bridge", bridgeLengthFt: 40, bridgeWidthFt: 20 }).find((r) => r.key === "piles").quantity, 12);
+  assert.deepEqual(quantityTrace({ workType: "bridge", bridgeLengthFt: 0, bridgeWidthFt: 30 }), []);
+
+  const house = priced("building");
+  assert.equal(qty(house, "Site work, residential"), 20000);
+  assert.equal(qty(house, "Foundation, residential"), 10000);
+  assert.equal(qty(house, "Structure, residential"), 20000);
+  assert.equal(qty(house, "Envelope, residential"), 8000);
+  assert.equal(qty(house, "Interior framing and drywall, residential"), 20000);
+  assert.equal(qty(house, "MEP, residential"), 20000);
+  assert.equal(qty(house, "Finishes, residential"), 20000);
+  assert.equal(quantityTrace({ workType: "building", buildingGfaSf: 20000, buildingFloors: 2 }).find((r) => r.key === "resEnvelope").formula, "4 x sqrt(10000 SF) x 10 ft x 2 floors = 8000 SF");
+  const office = priced("building", { buildingUse: "office" });
+  assert.equal(qty(office, "Structure, office"), 20000);
+  assert.equal(office.find((i) => i.description === "Structure, office").unitCost, EXAMPLE_UNIT_COSTS.offStructure.unitCost);
+  assert.ok(office.find((i) => i.description === "Structure, office").unitCost !== house.find((i) => i.description === "Structure, residential").unitCost);
+  const mixed = priced("building", { buildingUse: "mixed" });
+  assert.equal(mixed.find((i) => i.description === "Structure, mixed-use").unitCost, EXAMPLE_UNIT_COSTS.mixStructure.unitCost);
+  assert.deepEqual(quantityTrace({ workType: "building", buildingGfaSf: 0, buildingFloors: 2 }), []);
+
+  const retail = priced("retail");
+  assert.equal(qty(retail, "Storefront glazing"), 400);
+  assert.equal(qty(retail, "Tenant improvements"), 5000);
+  assert.equal(qty(retail, "Parking lot"), 1000);
+  assert.equal(qty(retail, "Loading dock"), 1);
+  assert.equal(quantityTrace({ workType: "retail", parkingStalls: 30 }).find((r) => r.key === "parking").formula, "30 stalls x 300 SF / 9 = 1000 SY");
+  assert.deepEqual(quantityTrace({ workType: "retail" }), []);
+
+  const transit = priced("transit");
+  assert.equal(qty(transit, "Station box excavation"), 3000);
+  assert.equal(qty(transit, "Transit tunnel"), 500);
+  assert.equal(qty(transit, "Track"), 1000);
+  assert.equal(qty(transit, "Platform"), 1080);
+  assert.equal(qty(transit, "Stairs"), 2);
+  assert.equal(qty(transit, "Escalator"), 2);
+  assert.equal(qty(transit, "Elevator"), 1);
+  assert.equal(qty(transit, "Ventilation"), 1);
+  assert.equal(qty(transit, "Transit systems"), 1);
+  assert.equal(quantityTrace({ workType: "transit", stationLengthFt: 90 }).find((r) => r.key === "stationExcavation").formula, "90 ft x 30 ft x 30 ft / 27 = 3000 CY");
+  assert.equal(quantityTrace({ workType: "transit", tunnelLengthFt: 500 }).some((r) => r.key === "stairs"), false);
+  assert.deepEqual(quantityTrace({ workType: "transit" }), []);
+
+  const utility = priced("utility");
+  assert.equal(utility.length, 6);
+  assert.equal(qty(utility, "Water main, 8 in, installed"), 1000);
+  assert.equal(qty(utility, "Sewer main, 8 in, installed"), 1000);
+  assert.equal(qty(utility, "Storm drain pipe, 18 in, installed"), 1000);
+  assert.equal(qty(utility, "Power trench"), 1000);
+  assert.equal(qty(utility, "Telecom trench"), 1000);
+  assert.equal(qty(utility, "Gas trench"), 1000);
+  assert.equal(utility.some((i) => i.description === "Fire hydrant assembly"), false);
+  assert.deepEqual(quantityTrace({ workType: "utility", corridorLF: 0 }), []);
+
+  for (const type of ["road", "bridge", "building", "retail", "transit", "utility"]) {
+    const sample = exampleProject(type);
+    assert.equal(basisMatchesItems(sample), true);
+    assert.equal(sample.items.length > 0, true);
+    const back = parseProject(serializeProject(sample));
+    assert.equal(back.workType, type);
+    assert.equal(basisMatchesItems(back), true);
+    close(computeEstimate(back).total, computeEstimate(sample).total);
+    assert.ok(bidSummaryToHtml(sample).includes("EXAMPLE"));
+    assert.ok(bidSummaryToHtml(sample).includes(WORK_TYPES.find((w) => w.id === type).label));
+  }
+  assert.equal(parseProject({ items: [], workType: "nope", generalConditionsPercent: 999 }).workType, "site");
+  assert.equal(parseProject({ items: [], workType: "nope", generalConditionsPercent: 999 }).generalConditionsPercent, 100);
+  assert.equal(WORK_TYPES.map((w) => w.id).join(), "road,bridge,building,retail,transit,utility");
+  for (const w of WORK_TYPES) assert.ok(w.alt.length > 10 && w.image.endsWith(".jpg"));
 }
 
 console.log(`All cost tests passed (${passed}).`);
