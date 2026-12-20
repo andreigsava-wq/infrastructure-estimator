@@ -135,5 +135,3 @@ node test-cost.mjs
 - `.github/workflows/ci.yml`: the test workflow.
 
 Fonts (Source Sans 3 and Source Serif 4) are self-hosted under the SIL Open Font License, in `fonts/`.
-
-Built by Andrei Sava. [thaeta.us](https://thaeta.us)
